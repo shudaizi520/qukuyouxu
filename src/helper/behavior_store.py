@@ -135,6 +135,8 @@ class BehaviorRepository:
             )
             if result.rowcount != 1:
                 return False
+            from .history_learning import merge_late_receipt
+            merge_late_receipt(db, profile_id, event)
             track_row = db.execute(
                 "SELECT state FROM behavior_track_state WHERE profile_id=? AND track_id=?",
                 (profile_id, track_id),
@@ -161,6 +163,16 @@ class BehaviorRepository:
                 (profile_id, _json(user)),
             )
             return True
+
+    def reconcile_history(self, profile_id: str, events: list[dict], scope: str, now: float) -> dict:
+        from .history_learning import reconcile
+        profile_id = self._profile(profile_id)
+        with self.store.lock, self.store._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            result = reconcile(db, profile_id, events, scope, float(now),
+                               EVENT_MAX_AGE, self._event_values)
+        self.prune(profile_id, now)
+        return result
 
     def prune(self, profile_id: str, now: float) -> None:
         profile_id = self._profile(profile_id)
@@ -360,6 +372,8 @@ class BehaviorRepository:
             user: dict = {}
             for row in rows:
                 evidence = _event_dict(row)
+                if evidence["kind"] == "history_play":
+                    continue
                 track_id = evidence["track_id"]
                 track, user = apply_evidence(
                     states.get(track_id, {}), user, evidence,

@@ -101,6 +101,7 @@ def classify_transition(session: dict, duration: float | None = None):
 def _evidence(session: dict, kind: str, value: float, now: float, progress: float) -> dict:
     playback_id = str(session.get("playback_id") or "")
     raw = f"{playback_id}\0{kind}"
+    identity = str(session.get("identity") or "").split("\x1f")
     return {
         "event_key": hashlib.sha256(raw.encode("utf-8")).hexdigest(),
         "track_id": str(session.get("track_id") or ""),
@@ -111,6 +112,8 @@ def _evidence(session: dict, kind: str, value: float, now: float, progress: floa
         "duration": _number(session.get("duration")) or None,
         "player_id": str(session.get("player_id") or ""),
         "playback_id": playback_id,
+        "machine": identity[0] if len(identity) == 4 else "",
+        "library_id": identity[2] if len(identity) == 4 else "",
     }
 
 

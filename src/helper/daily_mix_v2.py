@@ -542,6 +542,8 @@ def save_v2_plan(engine, values):
     values = dict(values)
     plan = values.get("daily_plan")
     if isinstance(plan, dict) and isinstance(plan.get("_v2_state"), dict):
+        from .history_learning import sync_history_receipts
+        sync_history_receipts(engine, plan, plan["_v2_state"].get("history_cache"))
         state = plan.pop("_v2_state")
         history = list(engine.store.get("daily_policy_diagnostic_history", []) or [])
         history.append(state["diagnostics"])

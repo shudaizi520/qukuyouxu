@@ -587,7 +587,12 @@ def read_plex_history(client, section, now, days=400, page_size=300, maximum=100
             if account:
                 accounts.add(account)
             if tid.isdigit() and viewed and 0 <= now - viewed <= days * DAY:
-                rows.append({"id": tid, "viewed_at": viewed, "account_id": account})
+                row = {"id": tid, "viewed_at": viewed, "account_id": account}
+                if item.get("historyKey"):
+                    row["history_key"] = str(item.get("historyKey"))
+                if item.get("deviceID"):
+                    row["device_id"] = str(item.get("deviceID"))
+                rows.append(row)
         if processed >= expected or start + len(items) >= expected:
             break
     if len(accounts) > 1:
@@ -639,9 +644,16 @@ def read_plex_history_cached(
         viewed = _number(row.get("viewed_at"))
         if not (0 <= now - viewed <= days * DAY):
             continue
-        key = (str(row.get("id") or ""), int(viewed), str(row.get("account_id") or account_id))
+        key = (str(row.get("id") or ""), int(viewed), str(row.get("account_id") or account_id),
+               str(row.get("history_key") or ""))
         if key[0].isdigit():
             merged[key] = {"id": key[0], "viewed_at": viewed, "account_id": key[2]}
+            for field in ("history_key", "device_id"):
+                if row.get(field):
+                    merged[key][field] = str(row[field])
+    # A fresh, identified history row supersedes a legacy cache row without an ID.
+    identified = {(key[0], key[1], key[2]) for key in merged if key[3]}
+    merged = {key: row for key, row in merged.items() if key[3] or key[:3] not in identified}
     events = sorted(merged.values(), key=lambda row: (-row["viewed_at"], row["id"]))[:maximum]
     state = {
         "verification_version": 2,
