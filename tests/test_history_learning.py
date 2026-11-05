@@ -174,7 +174,7 @@ class HistoryLearningTests(unittest.TestCase):
     def test_old_receipt_does_not_remove_unplayed_new_daily_member(self):
         self.sync([receipt(at=NOW - 3600)])
         kept = rolling_preserve_ids({"items": [{"id": "7"}]}, [],
-                                   self.repo.list_events("default", NOW), NOW - 300, [])
+                                   self.repo.list_events("default", NOW), NOW - 300)
         self.assertEqual(["7"], kept)
 
     def test_existing_sync_saves_receipts_only_when_learning_enabled_and_identity_verified(self):

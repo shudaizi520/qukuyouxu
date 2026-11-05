@@ -34,7 +34,7 @@ function render(s){
  $('targetCount').textContent=n(cfg.size??50);$('actualCount').textContent=n(source.items?.length||source.count||0);$('favoriteCount').textContent='≤'+n(Math.floor((cfg.size??50)*(cfg.favorite_percent??20)/100));$('avoidDays').textContent=n(source.stats?.daily_avoid_window_days??cfg.daily_avoid_days??21)+'天';
  renderDailyNotices(source,blocking);$('bucketSummary').replaceChildren();
  for(const [k,v] of Object.entries(source.stats?.bucket_counts||{})){const x=document.createElement('span');x.textContent=k+' '+v+' 首';$('bucketSummary').append(x);}
- if(source.stats)$('favoriteCount').textContent=n(source.stats.favorite_selected_count||0)+' / '+n(Math.floor((cfg.size??50)*(cfg.favorite_percent??20)/100));
+ renderFavoriteCount(source.stats,cfg);
  $('songs').replaceChildren();(source.items||[]).forEach(addSong);$('emptySongs').hidden=!!(source.items||[]).length;
  if(!$('emptySongs').hidden)$('emptySongs').textContent=isPublished?'已发布 '+n(source.count||0)+' 首':'点击“生成今日歌单”开始';
  $('dailyTitle').textContent='今日歌单';
@@ -43,6 +43,12 @@ function render(s){
  else if(isPublished||plan.applied){$('dailyState').textContent='已发布';$('dailyMessage').textContent='已更新 Plex 中的“每日推荐”。';setFlow(3);}
  else{$('dailyState').textContent='待生成';$('dailyMessage').textContent='先生成并预览，确认发布后才会修改 Plex。';setFlow(1);}
  if(lastPlan!==String(source.id||source.plan_id||'')){lastPlan=String(source.id||source.plan_id||'');window.scrollTo({top:0,behavior:'smooth'});}
+}
+function renderFavoriteCount(stats,cfg){
+ const limit=stats?.favorite_limit??Math.floor((cfg.size??50)*(cfg.favorite_percent??20)/100);
+ const count=stats?.favorite_selected_count,known=Number.isInteger(count)&&count>=0;
+ $('favoriteCount').textContent=(known?n(count):'—')+' / '+n(limit);
+ $('favoriteCount').title=known&&count>limit?'未听过的收藏优先保留，不再新增；听过后逐步回到上限。':'收藏包括四星、五星、明确喜欢及选定收藏歌单中的歌曲；上限限制新增，不强制移除未听歌曲。';
 }
 async function refresh(){if(polling)return current;polling=true;try{const s=await(await request('/api/status')).json();render(s);return s;}finally{polling=false;}}
 $('generate').onclick=()=>action(async()=>{const baseline=String(current?.daily_plan?.id||'');await post('/api/jobs/daily_preview',{});beginDailyOperation('daily_preview',baseline);});

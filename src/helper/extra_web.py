@@ -7,7 +7,7 @@ from fastapi import Request
 from fastapi.responses import Response
 from .engine import SafetyError, digest, safe_error
 from .metadata import prepare_catalog, identity_fingerprint, metadata_audit_rows
-from .recommend import DEFAULT_DAILY
+from .recommend import DEFAULT_DAILY, daily_favorite_ids, daily_favorite_limit
 from .behavior import behavior_profile, recent_behavior_events
 from .plex_webhook import active_session_count, webhook_health
 from .base_mixin import DEFAULT_BASE
@@ -15,6 +15,26 @@ from .base import BASE_POLICY
 from .restart import normalize_daily_title
 
 SIMILARITY_FALLBACK_NOTICE = 'Plex 相似接口没有可用结果，本批使用歌手、专辑、流派和已有分类关系寻找相近歌曲。'
+
+def _daily_favorite_stats(store, items, stats=None):
+    """Read-only correction for legacy plans/views; never scan another profile."""
+    result = dict(stats or {})
+    cfg = store.get('daily_settings', {}) or {}
+    items = list(items or [])
+    ids = {str(row.get('id') or '') for row in items}
+    # Settings contain playlist IDs, not track IDs. Keep the resolved membership
+    # on each selected item so status polling never has to query Plex playlists.
+    seeds = {str(row.get('id')) for row in items if row.get('favorite_seed') is True}
+    sources_known = not cfg.get('seed_playlist_ids') or all('favorite_seed' in row for row in items)
+    reader = getattr(store, 'catalog_tracks', None)
+    catalog = reader(ids) if callable(reader) and ids else {}
+    result['favorite_limit'] = daily_favorite_limit(cfg)
+    result['favorite_selected_count'] = (
+        len(ids & daily_favorite_ids(catalog.values(), seeds, store.get('feedback', {})))
+        if sources_known and ids <= set(catalog) else None
+    )
+    return result
+
 
 def public_daily(store):
     from .daily import active_daily_blocks
@@ -27,6 +47,7 @@ def public_daily(store):
         if warning != SIMILARITY_FALLBACK_NOTICE
     ]
     result['blocked'] = active_daily_blocks(result)
+    result['stats'] = _daily_favorite_stats(store, result.get('items'), result.get('stats'))
     return result
 
 def public_daily_published(store):
@@ -37,7 +58,7 @@ def public_daily_published(store):
         for row in view.get('items', []) or []:
             public = {
                 key: row.get(key)
-                for key in ('id', 'title', 'artist', 'album', 'bucket', 'reasons')
+                for key in ('id', 'title', 'artist', 'album', 'bucket', 'reasons', 'favorite_seed')
                 if row.get(key) is not None
             }
             items.append(public)
@@ -49,6 +70,7 @@ def public_daily_published(store):
             'published_at': view.get('published_at'),
             'count': int(view.get('count') or len(items)),
             'items': items,
+            'stats': _daily_favorite_stats(store, items),
         }
 
     managed = store.get('daily_managed')
@@ -65,6 +87,7 @@ def public_daily_published(store):
         'published_at': managed.get('published_at') or latest.get('created_at'),
         'count': len(ids),
         'items': [],
+        'stats': _daily_favorite_stats(store, [{'id': str(value)} for value in ids]),
     }
 
 def public_active_profile(store):

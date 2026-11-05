@@ -23,6 +23,22 @@ def number(value,default=0):
     except (TypeError,ValueError,OverflowError):return default
 
 
+def daily_favorite_ids(tracks, seed_ids=(), feedback=None):
+    """One definition for recommendation quotas and their public counts."""
+    selected = {str(value) for value in seed_ids or []}
+    liked = (feedback or {}).get('tracks', {}) or {}
+    selected.update(str(key) for key, row in liked.items() if (row or {}).get('value') == 'like')
+    selected.update(str(row['id']) for row in tracks if number(row.get('user_rating')) >= 8)
+    return selected
+
+
+def daily_favorite_limit(settings, size=None):
+    cfg = settings or {}
+    size = max(1, min(100, int(cfg.get('size', 50) if size is None else size)))
+    percent = max(0, min(100, int(cfg.get('favorite_percent', 20))))
+    return size * percent // 100
+
+
 def diagnostic_display(stats):
     """Map recommendation diagnostics to the labels shown by the status page."""
     stats = stats or {}

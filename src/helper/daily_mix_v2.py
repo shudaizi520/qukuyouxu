@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 import inspect
 
 from .behavior_store import BehaviorRepository
+from .recommend import daily_favorite_ids, daily_favorite_limit
 from .daily_mix_v035 import (
     DAY,
     PlexHistoryIsolationError,
@@ -28,7 +29,7 @@ from .daily_mix_v035 import (
 )
 
 
-POLICY_VERSION = "daily-mix-v2.0.0"
+POLICY_VERSION = "daily-mix-v2.0.1"
 BUCKETS = ("稳定偏好", "近期口味", "新鲜发现", "久未重听", "跨口味探索", "恢复观察")
 BASE_TARGETS = {
     "稳定偏好": 14,
@@ -208,7 +209,9 @@ def select_daily_mix_v2(
         if (value or {}).get("value") == "avoid"
         for artist in _artists(label)
     }
-    favorite_ids = {str(value) for value in seed_ids or []}
+    favorite_seeds = {str(value) for value in seed_ids or []}
+    favorite_ids = daily_favorite_ids(valid, favorite_seeds, feedback)
+    favorite_limit = daily_favorite_limit(cfg, size)
     legacy_ids = {str(value) for value in legacy_preference_ids or []}
     similarities = similar_ids or {}
     similar_hits = Counter()
@@ -255,9 +258,7 @@ def select_daily_mix_v2(
         count = _number(row.get("view_count"))
         last = _number(row.get("last_viewed_at"))
         stale_days = (now - last) / DAY if last else 99999
-        rating = _number(row.get("user_rating"))
-        liked = (track_feedback.get(tid) or {}).get("value") == "like"
-        favorite = tid in favorite_ids or rating >= 8 or liked
+        favorite = tid in favorite_ids
         score = 1.0 + _jitter(seed + "|rank", tid)
         score += max(-2.0, min(6.0, affinity * 5.0)) * max(0.25, confidence)
         score -= min(3.0, fatigue)
@@ -313,10 +314,19 @@ def select_daily_mix_v2(
         selected, selected_ids, selected_songs = [], set(), set()
         artists_used, albums_used = Counter(), Counter()
         bucket_counts = Counter()
+        favorites_used = 0
 
-        def add(row):
+        def add(row, *, retained=False):
+            nonlocal favorites_used
             bucket = row["source_bucket"]
+            if len(selected) >= size:
+                return False
             if row["id"] in selected_ids or row["song_key"] in selected_songs:
+                return False
+            # Existing unheard members take priority over a newly lowered cap.
+            # They count against the quota, so replenishment cannot add more.
+            favorite = row["id"] in favorite_ids
+            if favorite and not retained and favorites_used >= favorite_limit:
                 return False
             if bucket == "恢复观察" and bucket_counts[bucket] >= 2:
                 return False
@@ -333,13 +343,14 @@ def select_daily_mix_v2(
             if row["_album"]:
                 albums_used[row["_album"]] += 1
             bucket_counts[bucket] += 1
+            favorites_used += int(favorite)
             return True
 
         by_candidate_id = {row["id"]: row for row in candidates}
         for tid in preserve_ids:
             row = by_candidate_id.get(tid)
             if row:
-                add(row)
+                add(row, retained=True)
         for bucket in BUCKETS:
             for row in ranked[bucket]:
                 if bucket_counts[bucket] >= targets[bucket]:
@@ -374,6 +385,8 @@ def select_daily_mix_v2(
         warnings.append(f"符合排除、防重复与多样性规则的歌曲只有{len(selected)}首；没有突破安全规则凑数。")
     retained = sum(row["id"] in preserve_set for row in selected)
     public_items = [{key: value for key, value in row.items() if not key.startswith("_")} for row in selected]
+    for row in public_items:
+        row['favorite_seed'] = row['id'] in favorite_seeds
     stats = {
         "algorithm_version": POLICY_VERSION,
         "library_count": len(tracks),
@@ -403,8 +416,10 @@ def select_daily_mix_v2(
             or str(row["id"]) in favorite_ids
             for row in valid
         ),
-        "favorite_playlist_seed_count": len(favorite_ids & set(by_id)),
+        "favorite_playlist_seed_count": len(favorite_seeds & set(by_id)),
         "favorite_selected_count": sum(row["id"] in favorite_ids for row in public_items),
+        "favorite_limit": favorite_limit,
+        "favorite_retained_count": sum(row["id"] in favorite_ids and row["id"] in preserve_set for row in public_items),
         "rated_count": sum(_number(row.get("user_rating")) > 0 for row in valid),
         "played_count": sum(_number(row.get("view_count")) > 0 for row in valid),
         "missing_rating_fields": sum(row.get("user_rating") is None for row in tracks),

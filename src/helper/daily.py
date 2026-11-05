@@ -64,8 +64,7 @@ def claimed_by_archived_same_identity(store, playlist_id, machine):
     return False
 
 
-def rolling_preserve_ids(before, tracks, behavior_events, published_at, history=None,
-                         max_consecutive=2):
+def rolling_preserve_ids(before, tracks, behavior_events, published_at):
     """Keep current playlist members that have no play/skip signal after publish."""
     if not before:
         return []
@@ -82,14 +81,7 @@ def rolling_preserve_ids(before, tracks, behavior_events, published_at, history=
     result = []
     for item in before.get('items', []):
         track_id = str(item.get('id') or '')
-        consecutive = 0
-        for row in reversed(history or []):
-            if track_id in {str(value) for value in row.get('ids', []) or []}:
-                consecutive += 1
-            else:
-                break
-        if (track_id and track_id not in listened and track_id not in result
-                and consecutive < max(1, int(max_consecutive))):
+        if track_id and track_id not in listened and track_id not in result:
             result.append(track_id)
     return result
 
@@ -104,6 +96,8 @@ def published_daily_view(plan, playlist, published_at):
                 public[key] = str(row.get(key))
         if row.get('reasons') is not None:
             public['reasons'] = [str(value)[:240] for value in row.get('reasons', []) if value]
+        if 'favorite_seed' in row:
+            public['favorite_seed'] = row['favorite_seed'] is True
         items.append(public)
     return {
         'plan_id': str(plan.get('id') or ''),
@@ -251,7 +245,6 @@ class DailyMixin:
             )
         preserve_ids = [] if force_full else rolling_preserve_ids(
             before, audience['tracks'], audience['events'], published_at,
-            history=self.store.get('daily_history', []),
         )
         result = recommend_rotating(
             self, audience['tracks'], audience['features'], self.store.get('feedback', {}),
