@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import * as playerModule from '../src/helper/static/playlist-player.js';
+import {createPlaybackFade} from '../src/helper/static/playlist-audio-fade.js';
 
 test('imported tracks keep Plex artwork through both queue normalization passes',()=>{
  assert.equal(typeof playerModule.normalizePlaybackTrack,'function');
@@ -70,5 +71,19 @@ test('volume trigger pins the panel without muting and mute stays inside the pan
  documentTarget.dispatchEvent(new Event('click'));
  assert.equal(root.dataset.open,'false');
  assert.equal(trigger.attributes['aria-expanded'],'false');
+ control.destroy();
+});
+
+test('the volume popover shows chosen volume, not the temporary fade envelope',()=>{
+ const audio=new Control();audio.volume=.48;audio.muted=false;
+ const volumeControl=createPlaybackFade(audio);
+ const root=new Control(),trigger=new Control(),mute=new Control(),slider=new Control(),percent=new Control();
+ const control=playerModule.createVolumePopover({audio,volumeControl,root,trigger,mute,slider,percent,documentTarget:new EventTarget()});
+ audio.volume=.02;audio.dispatchEvent(new Event('volumechange'));
+ assert.equal(percent.textContent,'48%');
+ assert.equal(slider.value,'0.48');
+ slider.value='.25';slider.dispatchEvent(new Event('input'));
+ assert.equal(volumeControl.volume,.25);
+ assert.equal(percent.textContent,'25%');
  control.destroy();
 });

@@ -99,7 +99,7 @@ class ExternalPreviewTests(unittest.TestCase):
         self.assertIn("duration=availableDuration()", player)
         self.assertIn("url.searchParams.set('offset'", player)
         self.assertIn("audio.seekable", player)
-        self.assertIn("replaceSource(!audio.paused,true,target)", player)
+        self.assertIn("replaceSource(!audio.paused&&!playbackFade.pausing,true,target)", player)
         self.assertIn("if(!trackDuration&&duration)trackDuration=duration", player)
 
     def test_last_preview_clears_active_marker_when_audio_ends(self):

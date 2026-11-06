@@ -1,5 +1,6 @@
 import {createPlaybackNavigator,normalizePlaybackMode} from './playlist-playback-mode.js';
 import {artworkUrl,stageArtworkImage} from './playlist-artwork.js';
+import {createPlaybackFade} from './playlist-audio-fade.js';
 
 const byId=(document,id)=>document.getElementById(id);
 const PROGRESS_INTERVAL=15;
@@ -23,14 +24,14 @@ export function compactArtworkUrl(track={},context={}){
  return artworkUrl(track.id,track.profile_id||context?.profileId||'');
 }
 
-export function createVolumePopover({audio,root,stateRoot=root,trigger,mute,slider,percent,documentTarget}){
- let lastAudibleVolume=Number(audio.volume)>0?Number(audio.volume):1;
+export function createVolumePopover({audio,volumeControl=audio,root,stateRoot=root,trigger,mute,slider,percent,documentTarget}){
+ let lastAudibleVolume=Number(volumeControl.volume)>0?Number(volumeControl.volume):1;
  const open=value=>{
   root.dataset.open=String(!!value);
   trigger.setAttribute('aria-expanded',String(!!value));
  };
  const sync=()=>{
-  const volume=Math.max(0,Math.min(1,Number(audio.volume)||0));
+  const volume=Math.max(0,Math.min(1,Number(volumeControl.volume)||0));
   if(volume>0)lastAudibleVolume=volume;
   slider.value=String(volume);
   percent.textContent=String(Math.round(volume*100))+'%';
@@ -41,16 +42,16 @@ export function createVolumePopover({audio,root,stateRoot=root,trigger,mute,slid
  const togglePanel=event=>{event?.stopPropagation?.();open(root.dataset.open!=='true');};
  const toggleMute=event=>{
   event?.stopPropagation?.();
-  if(audio.muted||Number(audio.volume)===0){
-   if(Number(audio.volume)===0)audio.volume=lastAudibleVolume;
+  if(audio.muted||Number(volumeControl.volume)===0){
+   if(Number(volumeControl.volume)===0)volumeControl.volume=lastAudibleVolume;
    audio.muted=false;
   }else audio.muted=true;
   sync();
  };
  const changeVolume=()=>{
-  audio.volume=Math.max(0,Math.min(1,Number(slider.value)||0));
-  if(audio.volume>0)lastAudibleVolume=audio.volume;
-  audio.muted=audio.volume===0;sync();
+  volumeControl.volume=Math.max(0,Math.min(1,Number(slider.value)||0));
+  if(volumeControl.volume>0)lastAudibleVolume=volumeControl.volume;
+  audio.muted=volumeControl.volume===0;sync();
  };
  const outside=event=>{if(!root.contains(event.target))open(false);};
  const keydown=event=>{if(event.key==='Escape'){open(false);trigger.focus?.();}};
@@ -67,6 +68,7 @@ export function createVolumePopover({audio,root,stateRoot=root,trigger,mute,slid
 
 export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange=()=>{},reportPlayback=()=>Promise.resolve(),onLikedChange=()=>Promise.resolve(),storage=null}){
  const audio=byId(document,'playerAudio');
+ const playbackFade=createPlaybackFade(audio,{view:document.defaultView||globalThis});
  const artwork=byId(document,'playerArtwork');
  const player=byId(document,'playlistPlayer');
  const playerToggle=byId(document,'playerToggle');
@@ -204,12 +206,12 @@ export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange
  function attemptPlay(generation=playbackGeneration){
   if(generation!==playbackGeneration||!activeSource)return Promise.resolve();
   let result;
-  try{result=audio.play();}catch(error){handleFailure(generation,error);return Promise.resolve();}
+  try{result=playbackFade.play();}catch(error){handleFailure(generation,error);return Promise.resolve();}
   return result?.catch(error=>handleFailure(generation,error))||Promise.resolve();
  }
  function togglePlayback(){
-  if(audio.paused)return attemptPlay();
-  audio.pause();return Promise.resolve();
+  if(audio.paused||playbackFade.pausing)return attemptPlay();
+  playbackFade.pause();return Promise.resolve();
  }
  function retryNow(){
   if(!activeSource)return;
@@ -226,14 +228,14 @@ export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange
   audio.onerror=()=>{if(generation!==playbackGeneration||!sourceMatches(source))return;handleFailure(generation,audio.error,currentSource());};
   audio.ontimeupdate=()=>{if(generation!==playbackGeneration||!sourceMatches(source))return;updateTimeline();const position=logicalPosition();if(hasReportedPlay&&!audio.paused&&(position-lastProgressReport>=PROGRESS_INTERVAL||position<lastProgressReport-5))report('progress');};
   audio.onplaying=()=>{if(generation!==playbackGeneration||!sourceMatches(source))return;clearFeedback();setPlaying(true);report(hasReportedPlay?'resume':'play');emitState();};
-  audio.onpause=()=>{if(generation!==playbackGeneration||!sourceMatches(source))return;setPlaying(false);if(hasReportedPlay&&!terminalReported)report('pause');emitState();};
-  audio.onended=()=>{if(generation!==playbackGeneration||!sourceMatches(source))return;if(trackDuration&&logicalPosition()+3<trackDuration){handleFailure(generation,new Error('音频流提前结束'),source);return;}finishCurrent('scrobble');advanceNext('ended');};
+  audio.onpause=()=>{if(generation!==playbackGeneration||!sourceMatches(source)||!audio.paused)return;playbackFade.reset();setPlaying(false);if(hasReportedPlay&&!terminalReported)report('pause');emitState();};
+  audio.onended=()=>{if(generation!==playbackGeneration||!sourceMatches(source))return;playbackFade.reset();if(trackDuration&&logicalPosition()+3<trackDuration){handleFailure(generation,new Error('音频流提前结束'),source);return;}finishCurrent('scrobble');advanceNext('ended');};
  }
  function replaceSource(autoplay=true,resetRetry=true,offsetSeconds=0){
   const track=queue[queueIndex];if(!track||!context)return;
   const generation=++playbackGeneration;
   clearTimeout(retryTimer);recoveryPending=false;if(resetRetry)retryCount=0;
-  resettingSource=true;audio.pause();audio.removeAttribute('src');audio.load();
+  resettingSource=true;audio.pause();playbackFade.reset();audio.removeAttribute('src');audio.load();
   sourceOffset=boundedSeconds(offsetSeconds,trackDuration||86400);activeSource=sourceFor(track,sourceOffset);bindSourceHandlers(generation,activeSource);
   audio.src=activeSource;resettingSource=false;updateTimeline();
   if(autoplay)attemptPlay(generation);
@@ -257,7 +259,7 @@ export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange
  function playAt(items,index,candidate,autoplay=true){
   const track=items[index];if(!track)return;
   if(sameContext(candidate)&&String(track.id)===activeTrackId&&activeSource){
-   if(audio.paused&&autoplay)attemptPlay();else if(!audio.paused)audio.pause();
+   if(autoplay)togglePlayback();else if(!audio.paused)playbackFade.pause();
    return;
   }
   finishCurrent('stop');queue=items.slice();context={...candidate};
@@ -272,7 +274,7 @@ export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange
     try{audio.currentTime=localTarget;updateTimeline();return;}catch(_error){break;}
    }
   }
-  if(availableDuration()&&activeSource){replaceSource(!audio.paused,true,target);return;}
+  if(availableDuration()&&activeSource){replaceSource(!audio.paused&&!playbackFade.pausing,true,target);return;}
   showFeedback('当前格式暂不支持拖动。');updateTimeline();
  }
  function advanceNext(reason){
@@ -298,7 +300,7 @@ export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange
   paintMode();emitState();return playbackMode;
  }
  function stop(){
-  finishCurrent('stop');playbackGeneration+=1;clearTimeout(retryTimer);audio.onerror=null;audio.ontimeupdate=null;audio.onplaying=null;audio.onpause=null;audio.onended=null;audio.pause();audio.removeAttribute('src');audio.load();
+  finishCurrent('stop');playbackGeneration+=1;clearTimeout(retryTimer);audio.onerror=null;audio.ontimeupdate=null;audio.onplaying=null;audio.onpause=null;audio.onended=null;audio.pause();playbackFade.reset();audio.removeAttribute('src');audio.load();
   queue=[];context=null;queueIndex=-1;navigator.setQueue([],null);activeTrackId='';activeSource='';sourceOffset=0;trackDuration=0;retryCount=0;recoveryPending=false;resettingSource=false;
   isScrubbing=false;
   hasReportedPlay=false;terminalReported=false;lastProgressReport=0;
@@ -323,7 +325,7 @@ export function createPlaylistPlayer({document,mediaUrl,formatTime,onStateChange
   byId(document,'playerSeek').oninput=()=>{const seek=byId(document,'playerSeek'),duration=availableDuration();isScrubbing=true;paintTimeline(seek);if(duration)byId(document,'playerCurrent').textContent=formatTime(duration*Number(seek.value)/1000);};
   byId(document,'playerSeek').onchange=()=>{const seek=byId(document,'playerSeek'),duration=availableDuration();isScrubbing=false;if(!trackDuration&&duration)trackDuration=duration;if(duration)seekTo(duration*Number(seek.value)/1000);else updateTimeline();};
   createVolumePopover({
-   audio,root:byId(document,'playerVolumeControl'),stateRoot:player,
+   audio,volumeControl:playbackFade,root:byId(document,'playerVolumeControl'),stateRoot:player,
    trigger:byId(document,'playerVolumeToggle'),mute:byId(document,'playerMute'),
    slider:byId(document,'playerVolume'),percent:byId(document,'playerVolumePercent'),
    documentTarget:document,

@@ -1545,7 +1545,7 @@ class PlaylistHubPageTests(unittest.TestCase):
         )[0]
         self.assertIn("Number.isFinite(audio.duration)", seek)
         self.assertIn("if(availableDuration()&&activeSource)", seek)
-        self.assertIn("replaceSource(!audio.paused,true,target)", seek)
+        self.assertIn("replaceSource(!audio.paused&&!playbackFade.pausing,true,target)", seek)
         self.assertIn("offsetSeconds", player)
         media = script.split("function mediaUrl", 1)[1].split(
             "function playlistContext", 1
