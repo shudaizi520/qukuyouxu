@@ -7,6 +7,8 @@ import struct
 import wave
 
 from playwright.sync_api import sync_playwright
+from fastapi import FastAPI
+from helper.web_surface import attach_web_surface
 from tools.playwright_runtime import prepare_playwright_environment
 
 
@@ -18,6 +20,9 @@ def test_real_audio_pause_resume_quick_toggle_source_change_and_volume():
     source = (STATIC / "playlists.html").read_text(encoding="utf-8")
     start = source.index('<footer id="playlistPlayer"')
     markup = source[start:source.index("</footer>", start) + len("</footer>")]
+    app = FastAPI()
+    attach_web_surface(app, STATIC, "test")
+    static_route = next(route.endpoint for route in app.routes if getattr(route, "path", "") == "/static/{name}")
     stream = io.BytesIO()
     with wave.open(stream, "wb") as sample:
         sample.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
@@ -36,7 +41,11 @@ def test_real_audio_pause_resume_quick_toggle_source_change_and_volume():
         def serve(route):
             name = route.request.url.split("?", 1)[0].rsplit("/", 1)[-1]
             if name.endswith(".js"):
-                route.fulfill(content_type="text/javascript", body=(STATIC / name).read_bytes())
+                response = static_route(name)
+                if response.status_code != 200:
+                    route.fulfill(status=response.status_code, body="")
+                else:
+                    route.fulfill(content_type=response.media_type, body=Path(response.path).read_bytes())
             elif name.endswith(".wav"):
                 route.fulfill(content_type="audio/wav", body=stream.getvalue())
             else:

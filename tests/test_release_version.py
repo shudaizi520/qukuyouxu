@@ -11,7 +11,7 @@ class ReleaseVersionTests(unittest.TestCase):
     def test_application_and_static_pages_use_current_release(self):
         from helper import __version__
 
-        self.assertEqual("3.4.3", __version__)
+        self.assertEqual("3.4.4", __version__)
         pages = []
         for name in ("playlists.html", "daily.html", "home.html", "mixes.html", "external.html", "settings.html", "status.html"):
             with self.subTest(name=name):
@@ -19,7 +19,7 @@ class ReleaseVersionTests(unittest.TestCase):
                 pages.append(html)
                 self.assertIn("?v=app", html)
                 if name == "settings.html":
-                    self.assertIn(">v3.4.3<", html)
+                    self.assertIn(">v3.4.4<", html)
                 else:
                     self.assertNotIn('id="version"', html)
         self.assertNotIn("1.4.5", "".join(pages))

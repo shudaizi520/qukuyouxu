@@ -12,7 +12,7 @@ STATIC_ASSETS = frozenset({
     "home.js", "theme_home.js", "product.css", "product-refinements.css", "daily.js", "refined.js",
     "status.js", "settings.js", "contextual-settings.js", "page-cache.js", "auth.js", "mixes.js",
     "appearance.js", "external.js", "playlists.js", "playlist-artwork.js",
-    "playlist-workspace.js", "playlist-search.js", "playlist-player.js",
+    "playlist-workspace.js", "playlist-search.js", "playlist-player.js", "playlist-audio-fade.js",
     "playlist-sections.js", "playlist-playback-mode.js", "playlist-now-playing.js",
     "playlist-now-playing.css", "external-workspace.css", "theme-tokens.css",
     "settings-page.css", "daily-page.css", "mixes-page.css", "external-page.css",
