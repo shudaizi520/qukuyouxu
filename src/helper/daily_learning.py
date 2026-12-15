@@ -7,7 +7,7 @@ from .playback_learning import COMPLETION_RATIO, LISTEN_WEIGHTS
 from .preference_model import POSITIVE_HALF_LIFE, materialize_track_state
 
 
-def _credit(event):
+def completion_credit(event):
     # A missing start or progress is evidence of listening, never a skip.
     progress = event.get("progress") or 0
     if progress >= COMPLETION_RATIO:
@@ -38,7 +38,7 @@ def calibrated_preferences(behavior, user, events, now):
             last_strong[tid] = max(last_strong[tid], at)
         if e.get("kind") != "completed":
             continue
-        credit = _credit(e)
+        credit = completion_credit(e)
         if credit >= LISTEN_WEIGHTS["substantial_listen"]:
             last_strong[tid] = max(last_strong[tid], at)
         if credit >= 1:
@@ -90,7 +90,7 @@ def mark_weak_history(history, events):
         if not e.get("at"):
             continue
         if e.get("kind") == "effective_listen" or (
-            e.get("kind") == "completed" and _credit(e) < LISTEN_WEIGHTS["substantial_listen"]
+            e.get("kind") == "completed" and completion_credit(e) < LISTEN_WEIGHTS["substantial_listen"]
         ):
             weak[str(e["track_id"])].append(e["at"])
     for times in weak.values():

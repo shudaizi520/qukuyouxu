@@ -230,16 +230,48 @@ class SmartMixLifecycleV047Tests(unittest.TestCase):
         self.store.set("product_settings", {"behavior_enabled": True, "behavior_account_id": "10"})
         self.store.set("plex_history_cache", {
             "scope": self.engine.daily_scope() + ":15:1",
+            "verification_version": 2,
             "account_id": "1",
             "profile_account_id": "10",
             "profile_username": "owner",
-            "events": [{"id": "1", "viewed_at": NOW - 10, "account_id": "1"}],
+            "events": [{"id": "1", "viewed_at": NOW - 10, "account_id": "1"},
+                       {"id": "2", "viewed_at": NOW - 10, "account_id": "2"}],
         })
-        self.assertEqual("1", _history_events(self.engine)[0]["id"])
+        self.assertEqual(["1"], [row["id"] for row in _history_events(self.engine)])
         self.store.set("product_settings", {"behavior_enabled": False, "behavior_account_id": "10"})
         self.assertEqual([], _history_events(self.engine))
         self.store.set("product_settings", {"behavior_enabled": True, "behavior_account_id": "11"})
         self.assertEqual([], _history_events(self.engine))
+
+    def test_capsule_rotates_only_after_publication_and_a_new_week(self):
+        from helper.smart_mix_web import preview_smart_mix, public_plan, publish_smart_mix
+
+        for row in self.plex.rows:
+            row.update(view_count=2, last_viewed_at=NOW-300*86400)
+
+        def preview(at):
+            return preview_smart_mix(self.engine, "time_capsule", {"size": 10}, now=at)
+
+        first = preview(NOW)
+        self.assertNotIn("rotation", public_plan(first))
+        publish_smart_mix(self.engine, first["id"], now=NOW+1)
+        ids = {row["id"] for row in first["items"]}
+        self.assertEqual(ids, {row["id"] for row in preview(NOW+86400)["items"]})
+        week = NOW + 7*86400
+        second = preview(week)
+        self.assertFalse(ids & {row["id"] for row in second["items"]})
+        self.assertEqual(second["items"], preview(week)["items"])
+
+    def test_no_recent_plays_keeps_last_weekly_playlist_without_backfilling(self):
+        from helper.smart_mix_web import preview_smart_mix, publish_smart_mix, run_smart_mix_auto
+
+        plan = preview_smart_mix(self.engine, "weekly", {"size": 10}, now=NOW)
+        published = publish_smart_mix(self.engine, plan["id"], now=NOW+1)
+        state = self.plex.playlist_state(published["playlist_id"])
+        self.store.set("smart_mix_settings", {"auto_enabled": True})
+        result = run_smart_mix_auto(self.engine, NOW+40*86400, due_kinds=["weekly"])
+        self.assertEqual("unchanged", result["items"]["weekly"]["status"])
+        self.assertEqual(state, self.plex.playlist_state(published["playlist_id"]))
 
 
 class SmartMixCrossLibraryTests(unittest.TestCase):
@@ -262,7 +294,8 @@ class SmartMixCrossLibraryTests(unittest.TestCase):
             "default", {"id": "15", "name": "经典音乐"}
         )
         self.plex = FakePlex()
-        for row in self.plex.rows:
+        # Keep ten recent tracks and ten old tracks for the two distinct mixes.
+        for row in self.plex.rows[10:]:
             row["last_viewed_at"] = NOW - 220 * 86400
         self.first = Engine(
             ScopedStore(self.base, "default", registry=self.registry),
@@ -282,6 +315,36 @@ class SmartMixCrossLibraryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_live_plays_and_exclusions_are_profile_local_and_respect_learning_switch(self):
+        from helper.behavior_store import BehaviorRepository
+        from helper.smart_mix_web import preview_smart_mix
+
+        repo = BehaviorRepository(self.base)
+        for engine, tid in ((self.first, "11"), (self.second, "12")):
+            repo.append_event(engine.store.profile_id, {
+                "event_key": "play", "track_id": tid, "kind": "completed",
+                "at": NOW-5, "progress": .96, "value": 1,
+            })
+        repo.save_track_state(self.first.store.profile_id, "1", {"hard_avoid": True})
+        repo.append_event(self.first.store.profile_id, {
+            "event_key": "wrong-section", "track_id": "13", "kind": "completed",
+            "at": NOW-10, "progress": 1, "library_id": "15",
+        })
+
+        def selected(engine, kind):
+            plan = preview_smart_mix(engine, kind, {"size": 50}, now=NOW)
+            return {row["id"] for row in plan["items"]}
+
+        recent = {str(i) for i in range(1, 11)}
+        self.assertEqual(recent - {"1"} | {"11"}, selected(self.first, "weekly"))
+        self.assertEqual(recent | {"12"}, selected(self.second, "weekly"))
+        self.assertNotIn("11", selected(self.first, "time_capsule"))
+        self.assertIn("11", selected(self.second, "time_capsule"))
+        self.first.store.set("product_settings", {"behavior_enabled": False})
+        self.assertEqual(recent, selected(self.first, "weekly"))
+        self.assertIn("11", selected(self.first, "time_capsule"))
+        self.assertEqual(2, len(repo.list_events(self.first.store.profile_id, NOW)))
 
     def test_same_account_other_library_can_publish_its_own_weekly_playlist(self):
         from helper.smart_mix_web import preview_smart_mix, publish_smart_mix

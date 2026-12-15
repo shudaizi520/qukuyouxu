@@ -64,21 +64,22 @@ def claimed_by_archived_same_identity(store, playlist_id, machine):
     return False
 
 
-def rolling_preserve_ids(before, tracks, behavior_events, published_at):
+def rolling_preserve_ids(before, tracks, behavior_events, published_at, *, now=None):
     """Keep current playlist members that have no play/skip signal after publish."""
     if not before:
         return []
     published_at = number_time(published_at)
+    cutoff = float("inf") if now is None else now
     listened = {
         str(row.get('id')) for row in tracks or []
-        if number_time(row.get('last_viewed_at')) > published_at
+        if published_at < number_time(row.get('last_viewed_at')) <= cutoff
     }
     for event in behavior_events or []:
         if event.get("kind") in ("high_rating", "low_rating", "neutral_rating", "explicit_like", "explicit_avoid"):
             continue
         event_at = number_time(event.get('at') or event.get('viewed_at'))
         track_id = str(event.get('track_id') or event.get('id') or '')
-        if track_id and event_at > published_at:
+        if track_id and published_at < event_at <= cutoff:
             listened.add(track_id)
     result = []
     for item in before.get('items', []):
@@ -246,22 +247,25 @@ class DailyMixin:
                 [number_time(row.get('created_at')) for row in self.store.get('daily_history', [])] or [0]
             )
         preserve_ids = [] if force_full else rolling_preserve_ids(
-            before, audience['tracks'], audience['events'], published_at,
+            before, audience['tracks'], audience['events'], published_at, now=now,
         )
+        before_ids = [str(row.get('id') or '') for row in (before or {}).get('items', [])]
+        consumed = set(before_ids) - set(preserve_ids) - {''} if not force_full else set()
         result = recommend_rotating(
             self, audience['tracks'], audience['features'], self.store.get('feedback', {}),
             daily, self.store.get('daily_history', []), audience['seed_ids'], now,
             self.store.get('installation_id') + '|' + day_at(now), behavior=behavior,
             preserve_ids=preserve_ids, learning_events=audience['events'],
             refresh=bool(preserve_ids and published_at and day_at(published_at) < day_at(now)),
+            auto_consumed_ids=consumed if origin == 'auto' and not force_full else None,
+            published_at=published_at,
         )
-        before_ids = [str(row.get('id')) for row in (before or {}).get('items', [])]
         selected_ids = [str(row.get('id')) for row in result.get('items', [])]
         result['rolling'] = {
             'mode': 'full' if force_full else 'rolling',
             'retained': result['stats'].get('rolling_retained', len(preserve_ids)),
             'rotated_unplayed': result['stats'].get('rotated_unplayed', 0),
-            'consumed': max(0, len((before or {}).get('items', [])) - len(preserve_ids)),
+            'consumed': result['stats'].get('auto_consumed', len(consumed)),
             'unchanged': bool(before and selected_ids == before_ids
                               and len(selected_ids) == int(daily.get('size', 50))),
         }
@@ -316,6 +320,21 @@ class DailyMixin:
         if before:
             if claimed_by_another_profile(self.store, before['id'], plan['machine']):
                 raise SafetyError('这张每日歌单已由其他曲库管理，不会接管或覆盖')
+        # A verified idle check is not a new exposure. Keep the original
+        # publication time for late play receipts and the last real rollback.
+        if (plan.get('origin') == 'auto' and plan.get('rolling', {}).get('unchanged')
+                and managed and before and managed.get('id') == before['id']
+                and managed.get('fingerprint') == fingerprint(before)
+                and before['title'] == daily_target_title(self)
+                and self.marker(DAILY_CID) in before.get('summary', '').splitlines()
+                and ids == state_ids(before)):
+            published = self.store.get('daily_published_view') or {}
+            if (published.get('playlist_id') == str(before['id'])
+                    and ids == [row.get('id') for row in published.get('items', [])]):
+                result = {'written': 0, 'unchanged': True, 'playlist_id': before['id'], 'date': plan['date']}
+                self.store.set('daily_plan', dict(plan, applied=True, result=result))
+                self.store.log('每日推荐已核对，歌单和顺序保持不变')
+                return result
         snap = {'id': uuid.uuid4().hex, 'kind': 'daily', 'category_id': DAILY_CID, 'title': daily_target_title(self), 'created_at': now, 'status': 'prepared', 'before': before, 'after': None, 'add': ids, 'marker': self.marker(DAILY_CID), 'plan_id': plan_id, 'machine': plan['machine'], 'scope': plan['scope'], 'before_daily_record': managed, 'before_published_view': self.store.get('daily_published_view')}
         self._save_snapshot(snap)
         try:

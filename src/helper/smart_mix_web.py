@@ -7,10 +7,13 @@ from contextlib import nullcontext
 from datetime import datetime, time as datetime_time, timedelta, timezone
 from fastapi import Request
 
-from .behavior import profile_behavior_subject
 from .audience import childrens_evidence_digest
+from .behavior import profile_behavior_subject
+from .behavior_store import BehaviorRepository
 from .clients import PlexError, PlexNotFound
+from .connection_scope import stable_library_identity
 from .engine import SafetyError, digest, fingerprint, safe_error, state_ids, track_fingerprint
+from .history_learning import same_scope
 from .metadata import prepare_catalog
 from .playlist_sync import (has_exact_members, supersede_unresolved_snapshots,
                             sync_owned_items)
@@ -18,7 +21,8 @@ from .smart_mixes import KINDS, select_smart_mix
 
 
 PLAN_TTL = 1800
-SMART_MIX_POLICY = "v0.4.20-verified-childrens-isolation"
+LISTENING_MIXES = ("weekly", "time_capsule")
+SMART_MIX_POLICY = "listening-v2"
 MANAGED_KEY = "smart_mix_managed"
 PLANS_KEY = "smart_mix_plans"
 REMOVED_KEY = "smart_mix_removed"
@@ -38,6 +42,10 @@ DEFAULT_SMART_MIX_SETTINGS = {
 AUTO_KINDS = ("weekly", "time_capsule", "recent_additions")
 AUTO_RETRY_DELAYS = (15 * 60, 60 * 60, 6 * 60 * 60, 24 * 60 * 60)
 NO_ELIGIBLE_TRACKS_REASON = "没有符合条件的曲目，保留现有歌单"
+
+
+def _policy(kind):
+    return SMART_MIX_POLICY if kind in LISTENING_MIXES else "v0.4.20-verified-childrens-isolation"
 
 
 def _configured(engine):
@@ -67,11 +75,36 @@ def _history_events(engine):
     )
     if (
         same_profile
+        and cached.get("verification_version") == 2
         and local_account_id
         and scope == f"{engine.daily_scope()}:{engine.store.get('settings', {}).get('section')}:{local_account_id}"
     ):
-        return list(cached.get("events") or [])
+        return [row for row in cached.get("events") or []
+                if str(row.get("account_id") or "") == local_account_id]
     return []
+
+
+def _listening_data(engine, machine, section, now):
+    """Read only this profile's evidence. A preview never changes its learning."""
+    store = engine.store
+    if (store.get("product_settings", {}) or {}).get("behavior_enabled", True) is False:
+        return [], {}
+    profile_id = getattr(store, "profile_id", "")
+    if not profile_id or not hasattr(getattr(store, "base", store), "_db"):
+        return _history_events(engine), {}
+    account = profile_behavior_subject(store)["account_id"]
+    if not account or stable_library_identity(store) != (account, machine, str(section)):
+        return [], {}
+    events = _history_events(engine)
+    repo = BehaviorRepository(store)
+    scope = {"machine": machine, "library_id": str(section)}
+    prefix = f"{engine.daily_scope()}:{section}:"
+    events.extend(
+        row for row in repo.list_events(profile_id, now)
+        if same_scope(row, scope)
+        and (not row.get("history_scope") or row["history_scope"].startswith(prefix))
+    )
+    return events, repo.load_track_states(profile_id)
 
 
 def _unsafe_same_title(engine, plex, kind, title, machine):
@@ -234,16 +267,6 @@ def preview_smart_mix(engine, kind, options=None, now=None):
         attach = getattr(engine, "single_attach", None)
         if callable(attach):
             tracks = attach(tracks, identity["machine"])
-        try:
-            selected = select_smart_mix(
-                kind, tracks, _history_events(engine), options or {}, now,
-                engine.store.get("installation_id") + "|" + kind + "|" + str(int(now // 86400)),
-            )
-        except ValueError as exc:
-            raise SafetyError(str(exc)) from None
-
-        cid = "smart:" + kind
-        marker = engine.marker(cid)
         managed_all = engine.store.get(MANAGED_KEY, {}) or {}
         managed = managed_all.get(kind)
         blocked = []
@@ -259,7 +282,27 @@ def preview_smart_mix(engine, kind, options=None, now=None):
                 raise
             except Exception as exc:
                 blocked.append(safe_error(exc))
-        elif _unsafe_same_title(engine, plex, kind, selected["title"], identity["machine"]):
+        events, behavior, feedback = [], {}, {}
+        seed_slot = int(now // 86400)
+        rotation = {}
+        if kind in LISTENING_MIXES:
+            events, behavior = _listening_data(engine, identity["machine"], cfg["section"], now)
+            feedback = engine.store.get("feedback", {}) or {}
+            seed_slot = int(weekly_schedule_slot(now))
+        if kind == "time_capsule":
+            # Re-previewing after publication in the same week must not rotate twice.
+            rotation = (managed or {}).get("rotation") or {}
+            if not before or rotation.get("slot") != seed_slot:
+                rotation = {"slot": seed_slot, "ids": state_ids(before) if before else []}
+        try:
+            selected = select_smart_mix(
+                kind, tracks, events, options or {}, now,
+                engine.store.get("installation_id") + "|" + kind + "|" + str(seed_slot),
+                behavior=behavior, feedback=feedback, previous_ids=rotation.get("ids", ()),
+            )
+        except ValueError as exc:
+            raise SafetyError(str(exc)) from None
+        if not managed and _unsafe_same_title(engine, plex, kind, selected["title"], identity["machine"]):
             blocked.append("存在同名非本助手托管的歌单，不会接管或覆盖")
         if not selected["items"]:
             blocked.append(NO_ELIGIBLE_TRACKS_REASON)
@@ -267,7 +310,7 @@ def preview_smart_mix(engine, kind, options=None, now=None):
         ids = [str(row["id"]) for row in selected["items"]]
         plan = {
             **selected,
-            "policy": SMART_MIX_POLICY,
+            "policy": _policy(kind),
             "id": uuid.uuid4().hex,
             "created_at": now,
             "machine": identity["machine"],
@@ -280,6 +323,8 @@ def preview_smart_mix(engine, kind, options=None, now=None):
             "audience_evidence_digest": childrens_evidence_digest(tracks),
             "track_fingerprints": {str(row["id"]): track_fingerprint(row) for row in raw_tracks if str(row.get("id")) in ids},
         }
+        if rotation:
+            plan["rotation"] = rotation
         plans = _plan_map(engine.store)
         plans[kind] = plan
         engine.store.set(PLANS_KEY, plans)
@@ -297,7 +342,7 @@ def publish_smart_mix(engine, plan_id, now=None):
         plan = _find_plan(engine.store, plan_id)
         if not plan:
             raise SafetyError("智能歌单预览不存在，请重新生成")
-        if plan.get("policy") != SMART_MIX_POLICY:
+        if plan.get("policy") != _policy(plan.get("kind")):
             raise SafetyError("智能歌单规则版本已更新，请重新生成预览")
         if int(plan.get("single_revision", 0) or 0) != int(engine.store.get("single_revision", 0) or 0):
             raise SafetyError("QQ 单曲资料在预览后变化，请重新生成智能歌单")
@@ -371,6 +416,8 @@ def publish_smart_mix(engine, plan_id, now=None):
                 "updated_at": now, "options": dict(plan.get("options") or {}),
                 "count": len(after.get("items", [])),
             }
+            if kind == "time_capsule":
+                managed_all[kind]["rotation"] = plan["rotation"]
             plan.update(applied=True, result={"written": len(ids), "playlist_id": after["id"]})
             plans = _plan_map(engine.store)
             plans[kind] = plan
@@ -612,7 +659,7 @@ def run_smart_mix_auto(engine, now=None, due_kinds=None, slot=None):
 def public_plan(plan):
     if not plan:
         return None
-    return {key: value for key, value in plan.items() if key not in ("before", "track_fingerprints")}
+    return {key: value for key, value in plan.items() if key not in ("before", "track_fingerprints", "rotation")}
 
 
 def profile_daily_display_name(profile):
@@ -848,9 +895,10 @@ def attach_smart_mix_routes(app, store, engine, runtime, registry, body, ensure_
     def smart_mix_status():
         managed = store.get(MANAGED_KEY, {}) or {}
         return {
-            "plans": {kind: public_plan(plan) for kind, plan in _plan_map(store).items()},
+            "plans": {kind: public_plan(plan) for kind, plan in _plan_map(store).items()
+                      if plan.get("applied") or plan.get("policy") == _policy(kind)},
             "managed": {
-                kind: {key: value for key, value in row.items() if key != "fingerprint"}
+                kind: {key: value for key, value in row.items() if key not in ("fingerprint", "rotation")}
                 for kind, row in managed.items()
             },
             "removed": dict(store.get(REMOVED_KEY, {}) or {}),

@@ -32,7 +32,7 @@ from .daily_mix_v035 import (
 )
 
 
-POLICY_VERSION = "daily-mix-v2.4.0"
+POLICY_VERSION = "daily-mix-v2.5.0"
 BUCKETS = ("稳定偏好", "近期口味", "新鲜发现", "久未重听", "跨口味探索", "恢复观察")
 BASE_TARGETS = {
     "稳定偏好": 14,
@@ -341,9 +341,14 @@ def _ordered_mix(rows: list[dict], preserve_ids: list[str], seed: str) -> list[d
     return ordered
 
 
-def _rotation_candidates(retained, history, size, now):
+def _rotation_candidates(retained, history, size, now, auto_consumed):
     """Existing gaps count toward the daily refresh. Favor older, weaker rows."""
-    needed = len(retained) - (size - round(size * DAILY_REFRESH_SHARE))
+    target = round(size * DAILY_REFRESH_SHARE)
+    if auto_consumed is not None:
+        # One distinct consumed track allows at most one extra replacement.
+        # No catch-up debt accrues across inactive days.
+        target = min(target, 2 * auto_consumed)
+    needed = len(retained) - (size - target)
     if needed <= 0:
         return set()
     days = defaultdict(set)
@@ -379,6 +384,7 @@ def select_daily_mix_v2(
     user_state=None,
     refresh=False,
     sonic_seeds=None,
+    auto_consumed_ids=None,
 ):
     """Build a deterministic Daily Mix V2 preview without mutating Plex."""
     cfg = dict(settings or {})
@@ -454,6 +460,13 @@ def select_daily_mix_v2(
         if tid in favorite_ids or _song_key(row) in heard or (behavior.get(tid) or {}).get("positive_evidence"):
             familiar.update(_artists(row.get("artist")))
     combined_history = list(history or []) + list(preview_history or [])
+    # A long idle period can outlast the usual repeat window. Never refill
+    # a consumed slot with that same song or another copy on this run.
+    if auto_consumed_ids:
+        combined_history.append({
+            "created_at": now, "ids": auto_consumed_ids,
+            "song_keys": [_song_key(by_id[tid]) for tid in auto_consumed_ids if tid in by_id],
+        })
     # Both windows are shared across the entire catalog, even with 10k history rows.
     windows = {key: (_history_blocked(combined_history, now, key),
                      _recent_play_blocked(play_events, by_id, now, key))
@@ -569,7 +582,8 @@ def select_daily_mix_v2(
     discovery_limit = sum(targets[b] for b in DISCOVERY_BUCKETS)
     by_candidate_id = {row["id"]: row for row in candidates}
     keep_rows = [by_candidate_id[tid] for tid in preserve_ids if tid in by_candidate_id]
-    rotate = _rotation_candidates(keep_rows, history, size, now) if refresh else set()
+    auto_consumed = len(auto_consumed_ids) if auto_consumed_ids is not None else None
+    rotate = _rotation_candidates(keep_rows, history, size, now, auto_consumed) if refresh else set()
     fill = sorted((row for row in candidates if row["id"] not in preserve_set),
                   key=lambda row: (-row["score"], -row["_jitter"], row["id"]))
     ranked = defaultdict(list)
@@ -751,6 +765,8 @@ def select_daily_mix_v2(
         "dedupe_before": len(valid),
         "dedupe_after": len(seen_ids),
     }
+    if auto_consumed is not None:
+        stats["auto_consumed"] = auto_consumed
     return {"mode": "adaptive_v2", "items": public_items, "stats": stats, "warnings": warnings}
 
 
@@ -776,6 +792,8 @@ def recommend_rotating_v2(engine, base_recommend, *args, **kwargs):
     """Adapter for the existing DailyMixin recommendation call."""
     preserve_ids = kwargs.pop("preserve_ids", None)
     refresh = kwargs.pop("refresh", False)
+    auto_consumed_ids = kwargs.pop("auto_consumed_ids", None)
+    published_at = kwargs.pop("published_at", 0)
     learning_events = kwargs.pop("learning_events", ())
     user_state = kwargs.pop("user_state", None)
     injected_similarities = kwargs.pop("similar_ids", None)
@@ -838,6 +856,13 @@ def recommend_rotating_v2(engine, base_recommend, *args, **kwargs):
             {"id": tid, "viewed_at": at} for tid, state in (values.get("behavior") or {}).items()
             if (at := _number(state.get("last_positive_at"))) and 0 <= now - at <= 180 * DAY
         ]
+    # Scoped history is fetched after the initial retention pass. Count each
+    # member once, even when Plex and a webhook report the same playback.
+    if auto_consumed_ids is not None and scoped and published_at and preserve_ids:
+        played = {str(row.get("id")) for row in events
+                  if published_at < _number(row.get("viewed_at")) <= now}
+        auto_consumed_ids = auto_consumed_ids | played.intersection(preserve_ids)
+        preserve_ids = [tid for tid in preserve_ids if tid not in played]
     recent = _recent_seed_ids(values["tracks"], [e for e in events if e.get("kind") != "effective_listen"],
                               now, 180, 20)
     scope = engine.daily_scope()
@@ -862,6 +887,7 @@ def recommend_rotating_v2(engine, base_recommend, *args, **kwargs):
         play_events=events, similar_ids=similarities, legacy_preference_ids=legacy_ids,
         behavior=behavior, preserve_ids=preserve_ids, refresh=refresh,
         user_state=user_state, sonic_seeds=sonic_seeds,
+        auto_consumed_ids=auto_consumed_ids,
     )
     previous = list(values["history"] or [])
     previous_ids = set(str(value) for value in previous[-1].get("ids", [])) if previous else set()

@@ -31,7 +31,7 @@ def track(index, artist=None, **values):
 
 
 class SmartMixSelectionV047Tests(unittest.TestCase):
-    def test_weekly_uses_recent_history_to_find_top_artists_deterministically(self):
+    def test_weekly_ranks_only_recently_played_songs_deterministically(self):
         from helper.smart_mixes import select_smart_mix
 
         tracks = [track(1, "A"), track(2, "A"), track(3, "B"), track(4, "B"), track(5, "C")]
@@ -45,8 +45,7 @@ class SmartMixSelectionV047Tests(unittest.TestCase):
         second = select_smart_mix("weekly", tracks, events, {"size": 10}, NOW, "same")
 
         self.assertEqual(first["items"], second["items"])
-        self.assertEqual(4, len(first["items"]))
-        self.assertTrue(all(item["artist"] in {"A", "B"} for item in first["items"]))
+        self.assertEqual(["2", "1", "3"], [item["id"] for item in first["items"]])
         self.assertEqual("每周常听", first["title"])
 
     def test_time_capsule_only_returns_played_tracks_older_than_threshold(self):

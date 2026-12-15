@@ -1,13 +1,18 @@
 """Pure, deterministic smart-playlist selectors for local Plex tracks."""
 from __future__ import annotations
 
-from collections import Counter
+from bisect import bisect_left
+from collections import Counter, defaultdict
 import hashlib
 import math
 import re
 import unicodedata
 
 from .audience import is_childrens_track
+from .daily_learning import completion_credit
+from .history_learning import HISTORY_KIND, MATCH_SECONDS, PLAYBACK_KINDS
+from .playback_learning import LISTEN_WEIGHTS
+from .recommend import daily_favorite_ids
 
 
 DAY = 86400
@@ -111,7 +116,142 @@ def _take(rows, size, artist_cap, reason):
     return selected
 
 
-def select_smart_mix(kind, tracks, events, options, now, seed):
+def _listens(events, now):
+    """Count a Plex receipt and its live milestone once, even after an upgrade."""
+    plays = defaultdict(dict)
+    receipts = defaultdict(set)
+    milestones = defaultdict(list)
+    exits = Counter()
+    for event in events or ():
+        tid = str(event.get("track_id") or event.get("id") or "")
+        at = _number(event.get("viewed_at") or event.get("at"))
+        if not tid or not 0 < at <= now:
+            continue
+        kind = event.get("kind") or HISTORY_KIND
+        if kind == HISTORY_KIND:
+            receipts[tid].add(at)
+        elif kind in PLAYBACK_KINDS:
+            milestones[tid].append(at)
+            first = _number(event.get("first_listen_at"))
+            if 0 < first <= at:
+                milestones[tid].append(first)
+            if kind in LISTEN_WEIGHTS:
+                credit = completion_credit(event) if kind == "completed" else LISTEN_WEIGHTS[kind]
+                plays[tid][at] = max(credit, plays[tid].get(at, 0))
+            else:
+                exits[tid] = max(exits[tid], at)
+    for tid, timestamps in receipts.items():
+        known = sorted(milestones[tid])
+        for at in sorted(timestamps):
+            index = bisect_left(known, at - MATCH_SECONDS)
+            if index == len(known) or known[index] > at + MATCH_SECONDS:
+                # History alone confirms a play, never a completion.
+                plays[tid][at] = LISTEN_WEIGHTS["effective_listen"]
+    return plays, exits
+
+
+def _weekly_rank(recent, days, now, liked):
+    # Count distinct Beijing listening days. A loop has diminishing value.
+    by_day = defaultdict(list)
+    for at, credit in recent.items():
+        day = int((at + 8 * 3600) // DAY)
+        by_day[day].append((.45 + credit) * .5 ** ((now - at) / (18 * DAY)))
+    score = 0
+    for weights in by_day.values():
+        weights.sort(reverse=True)
+        score += weights[0] + (.35 * weights[1] if len(weights) > 1 else 0)
+    score += .65 * min(4, len(by_day) - 1) + .15 * liked
+    if now - max(recent) <= 7 * DAY:
+        score += .35
+    reasons = [f"近{days}天播放{len(recent)}次"]
+    if len(by_day) > 1:
+        reasons.append(f"分布在{len(by_day)}天")
+    finished = sum(value == LISTEN_WEIGHTS["completed"] for value in recent.values())
+    if finished:
+        reasons.append(f"听完{finished}次")
+    return score, reasons
+
+
+def _listening_mix(kind, valid, events, options, now, seed, behavior, feedback, previous_ids):
+    weekly = kind == "weekly"
+    days = (_integer(options.get("recent_days"), "近期窗口", 7, 90, 30) if weekly else
+            _integer(options.get("stale_days"), "久未播放天数", 30, 3650, 180))
+    cutoff = now - days * DAY
+    plays, exits = _listens(events, now)
+    favorites = daily_favorite_ids(valid, feedback=feedback)
+    track_feedback = feedback.get("tracks") or {}
+    avoided = {key for name, entry in (feedback.get("artists") or {}).items()
+               if (entry or {}).get("value") == "avoid" for key in _artists(name)}
+    blocked = set()
+    previous = set()
+    favorite_artists = set()
+    candidates = []
+    for row in valid:
+        tid = str(row["id"])
+        song = _song_key(row)
+        artists = _artists(row["artist"])
+        state = behavior.get(tid) or {}
+        rating = _number(row.get("user_rating"), None)
+        if (artists & avoided or (track_feedback.get(tid) or {}).get("value") == "avoid"
+                or (rating is not None and 0 < rating <= 4)
+                or (state.get("hard_avoid") and (not state.get("rating_avoid") or rating is None))
+                or _number(state.get("cooldown_until")) > now):
+            blocked.add(song)
+            continue
+        if tid in previous_ids:
+            previous.add(song)
+        liked = tid in favorites or (rating is None and state.get("rating_kind") == "high_rating")
+        if liked:
+            favorite_artists.update(artists)
+
+        listens = plays.get(tid, {})
+        count = int(_number(row.get("view_count")))
+        # Plex may set lastViewedAt even for a skip. Never infer a replay
+        # from the lifetime counter, or add a second play to detailed history.
+        last = _number(row.get("last_viewed_at")) if count else 0
+        for field in ("last_positive_at", "last_effective_at"):
+            at = _number(state.get(field))
+            if at <= now:
+                last = max(last, at)
+        if weekly:
+            recent = {at: credit for at, credit in listens.items() if at >= cutoff}
+            recent_exit = exits[tid] and exits[tid] >= cutoff
+            if not recent and last and cutoff <= last <= now and not recent_exit:
+                recent[last] = LISTEN_WEIGHTS["effective_listen"]
+            if not recent or exits[tid] >= max(recent):
+                continue
+            score, reasons = _weekly_rank(recent, days, now, liked)
+        else:
+            last = max(last, max(listens, default=0))
+            if max(last, exits[tid]) > cutoff:
+                # A recently heard alternate release is the same song.
+                blocked.add(song)
+                continue
+            if not last:
+                continue
+            gap = int((now - last) / DAY)
+            count = max(1, count, len(listens))
+            reasons = [f"{gap}天未听", f"曾播放{count}次"]
+            if liked:
+                reasons.append("喜欢或高评分")
+            score = 2 * liked + 1.3 * math.log2(min(8, count))
+            score += .4 * min(1, (gap - days) / 365) + _tie(seed, tid)
+        candidates.append(dict(row, _song=song, _score=score, _reasons=reasons))
+
+    ranked = [row for row in candidates if row["_song"] not in blocked]
+    if not weekly:
+        for row in ranked:
+            if _artists(row["artist"]) & favorite_artists:
+                row["_score"] += .45
+            if row["_song"] in previous:
+                # Greater than the weekly shuffle, about the weight of a second play.
+                row["_score"] -= 1.25
+    ranked.sort(key=lambda row: (-row["_score"], -_tie(seed, row["id"])))
+    return ranked
+
+
+def select_smart_mix(kind, tracks, events, options, now, seed, *,
+                     behavior=None, feedback=None, previous_ids=()):
     if kind not in KINDS:
         raise ValueError("未知智能歌单类型")
     options = dict(options or {})
@@ -123,52 +263,11 @@ def select_smart_mix(kind, tracks, events, options, now, seed):
         for row in tracks or []
     )
 
-    if kind == "weekly":
-        recent_days = _integer(options.get("recent_days"), "近期窗口", 7, 90, 30)
-        cutoff = now - recent_days * DAY
-        by_id = {str(row["id"]): row for row in valid}
-        artist_plays = Counter()
-        track_plays = Counter()
-        for event in events or []:
-            tid = str(event.get("id") or event.get("track_id") or "")
-            viewed = _number(event.get("viewed_at") or event.get("at"))
-            row = by_id.get(tid)
-            if row and viewed >= cutoff:
-                track_plays[tid] += 1
-                artist_plays.update(_artists(row.get("artist")))
-        if not artist_plays:
-            for row in valid:
-                count = int(_number(row.get("view_count")))
-                for artist in _artists(row.get("artist")):
-                    artist_plays[artist] += count
-        top_artists = {key for key, count in artist_plays.most_common(12) if count > 0}
-        candidates = [row for row in valid if _artists(row.get("artist")) & top_artists]
-        candidates.sort(key=lambda row: (
-            -max((artist_plays[key] for key in _artists(row.get("artist"))), default=0),
-            -track_plays[str(row["id"])],
-            -_number(row.get("user_rating")),
-            -_number(row.get("view_count")),
-            -_tie(seed, row["id"]),
-        ))
-        items = _take(candidates, size, artist_cap, lambda row: ["最近30天常听歌手", "近期播放较多"])
-
-    elif kind == "time_capsule":
-        stale_days = _integer(options.get("stale_days"), "久未播放天数", 30, 3650, 180)
-        candidates = [
-            row for row in valid
-            if _number(row.get("view_count")) > 0
-            and _number(row.get("last_viewed_at")) > 0
-            and now - _number(row.get("last_viewed_at")) >= stale_days * DAY
-        ]
-        candidates.sort(key=lambda row: (
-            _number(row.get("last_viewed_at")),
-            -_number(row.get("view_count")),
-            -_tie(seed, row["id"]),
-        ))
-        items = _take(
-            candidates, size, artist_cap,
-            lambda row: [f"{int((now - _number(row.get('last_viewed_at'))) / DAY)}天未听", "曾经播放过"],
+    if kind in ("weekly", "time_capsule"):
+        candidates = _listening_mix(
+            kind, valid, events, options, now, seed, behavior or {}, feedback or {}, set(previous_ids),
         )
+        items = _take(candidates, size, artist_cap, lambda row: row["_reasons"])
 
     elif kind == "recent_additions":
         added_days = _integer(options.get("added_days"), "最近入库天数", 1, 3650, 90)
