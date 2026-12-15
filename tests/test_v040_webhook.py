@@ -56,10 +56,10 @@ class PlexWebhookV040Tests(unittest.TestCase):
         )
         self.assertEqual("recorded", first["status"])
         self.assertEqual("recorded", second["status"])
-        self.assertEqual([1.0, -1.0], [row["value"] for row in self.events()])
-        self.assertEqual(["completed", "low_rating"], [row["kind"] for row in self.events()])
+        self.assertEqual([0.35, -1.0], [row["value"] for row in self.events()])
+        self.assertEqual(["effective_listen", "low_rating"], [row["kind"] for row in self.events()])
 
-    def test_confirmed_transitions_distinguish_skip_fatigue_and_completion(self):
+    def test_confirmed_transitions_distinguish_skip_effective_and_substantial_listens(self):
         from helper.plex_webhook import apply_webhook_event
 
         apply_webhook_event(
@@ -100,11 +100,11 @@ class PlexWebhookV040Tests(unittest.TestCase):
         )
         events = self.events()
         self.assertEqual(
-            ["confirmed_skip", "late_exit", "substantial_listen"],
+            ["confirmed_skip", "effective_listen", "substantial_listen"],
             [row["kind"] for row in events],
         )
         self.assertEqual(0.45, events[0]["value"])
-        self.assertEqual(0.10, events[1]["value"])
+        self.assertEqual(0.35, events[1]["value"])
         self.assertEqual(0.75, events[2]["value"])
 
     def test_scrobble_and_late_stop_are_counted_only_once(self):
@@ -120,7 +120,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
         )
 
         self.assertEqual("accepted", result["status"])
-        self.assertEqual(["completed"], [row["kind"] for row in self.events()])
+        self.assertEqual(["effective_listen"], [row["kind"] for row in self.events()])
 
     def test_scrobble_records_completion_without_ending_current_playback(self):
         from helper.plex_webhook import active_session_count, apply_webhook_event
@@ -128,7 +128,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
 
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.play", track="320", viewOffset=0), now=10,
+            payload("media.play", track="320", viewOffset=0), now=0,
         )
         apply_webhook_event(
             self.store, self.registry,
@@ -151,7 +151,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
         self.assertEqual(0, active_session_count(sessions, now=196))
         self.assertEqual(["completed"], [row["kind"] for row in self.events()])
 
-    def test_late_stop_followed_by_scrobble_keeps_the_stronger_completion(self):
+    def test_late_scrobble_without_play_is_only_effective(self):
         from helper.plex_webhook import apply_webhook_event
 
         apply_webhook_event(
@@ -163,7 +163,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
             payload("media.scrobble", track="322", viewOffset=190000), now=110,
         )
 
-        self.assertEqual(["completed"], [row["kind"] for row in self.events()])
+        self.assertEqual(["effective_listen"], [row["kind"] for row in self.events()])
 
     def test_same_playback_is_coalesced_even_when_stop_delivery_is_delayed(self):
         from helper.plex_webhook import apply_webhook_event
@@ -177,7 +177,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
             payload("media.stop", track="323", viewOffset=190000), now=400,
         )
 
-        self.assertEqual(["completed"], [row["kind"] for row in self.events()])
+        self.assertEqual(["effective_listen"], [row["kind"] for row in self.events()])
 
     def test_long_playback_is_coalesced_by_playback_generation_not_time_window(self):
         from helper.plex_webhook import apply_webhook_event
@@ -200,12 +200,12 @@ class PlexWebhookV040Tests(unittest.TestCase):
         apply_webhook_event(self.store, self.registry, payload("media.play", track="327"), now=10)
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.scrobble", track="327", viewOffset=180000), now=100,
+            payload("media.scrobble", track="327", viewOffset=180000), now=190,
         )
-        apply_webhook_event(self.store, self.registry, payload("media.play", track="327"), now=120)
+        apply_webhook_event(self.store, self.registry, payload("media.play", track="327"), now=220)
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.scrobble", track="327", viewOffset=180000), now=300,
+            payload("media.scrobble", track="327", viewOffset=180000), now=400,
         )
 
         self.assertEqual(["completed", "completed"], [row["kind"] for row in self.events()])
@@ -217,22 +217,22 @@ class PlexWebhookV040Tests(unittest.TestCase):
         apply_webhook_event(self.store, self.registry, payload("media.play", track="330"), now=10)
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.scrobble", track="330", viewOffset=180000), now=100,
+            payload("media.scrobble", track="330", viewOffset=180000), now=190,
         )
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.stop", track="330", viewOffset=190000), now=110,
+            payload("media.stop", track="330", viewOffset=190000), now=200,
         )
         replay = apply_webhook_event(
-            self.store, self.registry, payload("media.play", track="330"), now=200,
+            self.store, self.registry, payload("media.play", track="330"), now=250,
         )
 
         pending_sessions = ScopedStore(self.store, "default").get("behavior_sessions")
-        self.assertEqual(1, active_session_count(pending_sessions, now=201))
+        self.assertEqual(1, active_session_count(pending_sessions, now=251))
 
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.scrobble", track="330", viewOffset=180000), now=300,
+            payload("media.scrobble", track="330", viewOffset=180000), now=430,
         )
 
         sessions = ScopedStore(self.store, "default").get("behavior_sessions")
@@ -241,7 +241,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
         self.assertEqual("media.play", session["state"])
         self.assertEqual("", session["terminal_event"])
         self.assertEqual("media.scrobble", session["completion_event"])
-        self.assertEqual(1, active_session_count(sessions, now=301))
+        self.assertEqual(1, active_session_count(sessions, now=431))
         self.assertEqual(["completed", "completed"], [row["kind"] for row in self.events()])
 
     def test_duplicate_delivery_across_old_ten_second_bucket_is_ignored(self):
@@ -262,12 +262,12 @@ class PlexWebhookV040Tests(unittest.TestCase):
         apply_webhook_event(self.store, self.registry, play, now=10)
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.scrobble", track="329", viewOffset=180000), now=100,
+            payload("media.scrobble", track="329", viewOffset=180000), now=190,
         )
-        replayed_delivery = apply_webhook_event(self.store, self.registry, play, now=110)
+        replayed_delivery = apply_webhook_event(self.store, self.registry, play, now=200)
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.stop", track="329", viewOffset=190000), now=120,
+            payload("media.stop", track="329", viewOffset=190000), now=210,
         )
 
         self.assertEqual("duplicate", replayed_delivery["status"])
@@ -294,7 +294,7 @@ class PlexWebhookV040Tests(unittest.TestCase):
         )
 
         self.assertEqual(
-            ["completed", "substantial_listen"],
+            ["effective_listen", "completed"],
             [row["kind"] for row in self.events()],
         )
 

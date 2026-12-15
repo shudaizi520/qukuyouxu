@@ -28,7 +28,8 @@ def quota_fixture():
     rows.extend(track(i) for i in range(17, 31))
     rows.extend(track(i) for i in range(31, 39))
     rows.extend(track(i, last=NOW - 200 * DAY) for i in range(39, 47))
-    rows.extend(track(i) for i in range(47, 51))
+    # Repeated plays without a stronger signal now supply familiar backfill.
+    rows.extend(track(i, count=1) for i in range(47, 51))
     behavior = {
         **{
             str(i): {
@@ -63,7 +64,7 @@ class DailyMixV2Tests(unittest.TestCase):
         import helper.engine  # Load production mixins in their normal order.
         from helper.rotation import POLICY_VERSION
 
-        self.assertEqual("daily-mix-v2.0.1", POLICY_VERSION)
+        self.assertEqual("daily-mix-v2.4.0", POLICY_VERSION)
 
     def test_fifty_song_mix_uses_v2_targets_without_bucket_overlap(self):
         from helper.daily_mix_v2 import select_daily_mix_v2
@@ -76,7 +77,7 @@ class DailyMixV2Tests(unittest.TestCase):
         )
 
         self.assertEqual(50, len(result["items"]))
-        self.assertEqual("daily-mix-v2.0.1", result["stats"]["algorithm_version"])
+        self.assertEqual("daily-mix-v2.4.0", result["stats"]["algorithm_version"])
         self.assertEqual({
             "稳定偏好": 14,
             "近期口味": 8,

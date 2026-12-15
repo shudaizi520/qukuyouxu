@@ -8,6 +8,7 @@ import time
 
 from .behavior_store import BehaviorRepository
 from .playback_learning import advance_playback
+from .preference_model import mark_discovery
 from .plex_webhook import (
     ACTIVE_SESSION_TTL,
     MAX_BEHAVIOR_SESSIONS,
@@ -123,16 +124,7 @@ def apply_web_playback_event(base_store, registry, profile_id, payload, now=None
     sessions, evidence_rows = advance_playback(
         sessions, signal, now, signal["duration_seconds"],
     )
-    published = store.get("daily_published_view", {}) or {}
-    published_at = float(published.get("published_at") or 0)
-    discovery_ids = {
-        str(row.get("id") or "")
-        for row in (published.get("items", []) or [])
-        if isinstance(row, dict) and row.get("bucket") in ("新鲜发现", "跨口味探索")
-    }
-    if now >= published_at and signal["track_id"] in discovery_ids:
-        for evidence in evidence_rows:
-            evidence["discovery"] = True
+    mark_discovery(evidence_rows, store.get("daily_published_view") or {}, now)
 
     if len(sessions) > MAX_BEHAVIOR_SESSIONS:
         sessions = dict(sorted(

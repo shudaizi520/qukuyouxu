@@ -133,6 +133,31 @@ class WebhookIntegrationV120Tests(unittest.TestCase):
         self.assertEqual([], self.repo.list_events("default", 110))
         self.assertEqual({}, self.repo.load_track_state("default", "2"))
 
+    def test_changed_rating_clears_only_rating_exclusion_even_within_one_session(self):
+        from helper.plex_webhook import apply_webhook_event
+
+        for i, rating in enumerate([2, 6, 2, 0]):
+            apply_webhook_event(self.store, self.registry, payload("media.rate", rating=rating), now=100+i)
+            state = self.repo.load_track_state("default", "1")
+            self.assertEqual(rating == 2, state["hard_avoid"])
+            self.assertEqual(0, state["skip_evidence"])
+
+    def test_legacy_rating_block_can_be_cleared_without_touching_explicit_blocks(self):
+        from helper.plex_webhook import apply_webhook_event
+
+        for tid, kind in [("1", "low_rating"), ("2", "explicit_avoid"), ("3", None)]:
+            if kind:
+                self.repo.append_event("default", {"event_key": tid, "track_id": tid,
+                                       "kind": kind, "at": 100, "value": -1})
+            self.repo.save_track_state("default", tid, {
+                "hard_avoid": True, "skip_evidence": 3, "updated_at": 100})
+            apply_webhook_event(self.store, self.registry, payload("media.rate", tid, rating=0), now=120)
+        states = self.repo.load_track_states("default")
+        self.assertFalse(states["1"]["hard_avoid"])
+        self.assertEqual(0, states["1"]["skip_evidence"])
+        self.assertTrue(states["2"]["hard_avoid"])
+        self.assertTrue(states["3"]["hard_avoid"])
+
     def test_published_discovery_track_updates_discovery_baseline(self):
         from helper.plex_webhook import apply_webhook_event
 
@@ -141,9 +166,10 @@ class WebhookIntegrationV120Tests(unittest.TestCase):
             "items": [{"id": "1", "bucket": "新鲜发现"}],
         })
 
+        apply_webhook_event(self.store, self.registry, payload("media.play"), now=100)
         apply_webhook_event(
             self.store, self.registry,
-            payload("media.scrobble", offset=190000), now=100,
+            payload("media.scrobble", offset=190000), now=290,
         )
 
         user = self.repo.load_user_state("default")

@@ -66,18 +66,24 @@ class WebPlaybackV145Tests(unittest.TestCase):
         paused = self.apply(event("pause", position=30), 30)
         self.assertEqual(0, paused["active"])
         self.assertEqual("accepted", self.apply(event("resume", position=30), 40)["status"])
-        self.assertEqual("accepted", self.apply(event("stop", position=60), 70)["status"])
-        completed = self.apply(event("scrobble", position=190), 80)
+        completed = self.apply(event("scrobble", position=190), 200)
+        self.assertEqual("accepted", self.apply(event("stop", position=200), 210)["status"])
 
         status = self.owner.get("behavior_status")
         sessions = self.owner.get("behavior_sessions")
-        rows = self.repo.list_events("default", 80)
+        rows = self.repo.list_events("default", 210)
         self.assertEqual("recorded", completed["status"])
         self.assertEqual("web_player", status["source"])
-        self.assertEqual(0, active_session_count(sessions, now=80))
+        self.assertEqual(0, active_session_count(sessions, now=210))
         self.assertEqual("completed", rows[0]["kind"])
         self.assertEqual("web:tab-a", rows[0]["player_id"])
         self.assertGreater(self.repo.load_track_state("default", "1")["positive_evidence"], 0)
+
+    def test_delayed_scrobble_cannot_convert_a_short_stop_to_completion(self):
+        self.apply(event("play"), 0)
+        self.apply(event("stop", position=60), 60)
+        self.apply(event("scrobble", position=190), 70)
+        self.assertEqual([], self.repo.list_events("default", 70))
 
     def test_duplicate_event_id_is_idempotent(self):
         payload = event("scrobble", event_id="same-delivery", position=190)

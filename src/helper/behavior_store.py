@@ -76,6 +76,48 @@ def delete_profile_rows(db, profile_id: str) -> None:
         db.execute(f"DELETE FROM {table} WHERE profile_id=?", (profile_id,))
 
 
+def _track_state(db, profile_id, track_id, raw):
+    """Recognize old low-rating blocks only while their origin is verifiable."""
+    state = json.loads(raw) if raw else {}
+    if state.get("hard_avoid") and "rating_avoid" not in state:
+        kinds = {row[0] for row in db.execute(
+            """SELECT DISTINCT kind FROM behavior_event
+               WHERE profile_id=? AND track_id=? AND kind IN
+               ('low_rating','explicit_avoid','confirmed_skip','observed_skip')""",
+            (profile_id, track_id),
+        )}
+        if "low_rating" in kinds and "explicit_avoid" not in kinds:
+            state.update(rating_kind="low_rating", rating_avoid=True)
+            # The former low-rating reducer injected three skips artificially.
+            if kinds == {"low_rating"}:
+                state["skip_evidence"] = 0.0
+    return state
+
+
+def _promote_listen(db, profile_id, event):
+    """Replace the weaker milestone, keeping the original discovery and history link."""
+    from .playback_learning import LISTEN_WEIGHTS
+
+    if event["kind"] not in LISTEN_WEIGHTS or not event.get("playback_id"):
+        return None
+    row = db.execute(
+        """SELECT kind,value,at,payload FROM behavior_event
+           WHERE profile_id=? AND event_key=? AND track_id=? AND playback_id=?""",
+        (profile_id, event["event_key"], event["track_id"], event["playback_id"]),
+    ).fetchone()
+    if not row or row[0] not in LISTEN_WEIGHTS or event["value"] <= row[1] or event["at"] < row[2]:
+        return None
+    payload = json.loads(row[3])
+    payload.setdefault("first_listen_at", row[2])
+    db.execute(
+        """UPDATE behavior_event SET kind=?,value=?,at=?,progress=?,duration=?,payload=?
+           WHERE profile_id=? AND event_key=?""",
+        (event["kind"], event["value"], event["at"], event["progress"], event["duration"],
+         _json(payload), profile_id, event["event_key"]),
+    )
+    return {"value": row[1], "at": row[2], "payload": payload}
+
+
 class BehaviorRepository:
     def __init__(self, base_store):
         self.store = getattr(base_store, "base", base_store)
@@ -133,10 +175,16 @@ class BehaviorRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (profile_id, *values),
             )
-            if result.rowcount != 1:
-                return False
             from .history_learning import merge_late_receipt
-            merge_late_receipt(db, profile_id, event)
+            previous_listen = None
+            if result.rowcount == 1:
+                merge_late_receipt(db, profile_id, event)
+            else:
+                previous_listen = _promote_listen(db, profile_id, event)
+                if not previous_listen:
+                    return False
+                event = {key: event.get(key) for key in _EVENT_COLUMNS}
+                event.update(previous_listen["payload"])
             track_row = db.execute(
                 "SELECT state FROM behavior_track_state WHERE profile_id=? AND track_id=?",
                 (profile_id, track_id),
@@ -146,10 +194,11 @@ class BehaviorRepository:
                 (profile_id,),
             ).fetchone()
             track, user = apply_evidence(
-                json.loads(track_row[0]) if track_row else {},
+                _track_state(db, profile_id, track_id, track_row[0] if track_row else None),
                 json.loads(user_row[0]) if user_row else {},
                 event,
                 float(now),
+                previous_listen=previous_listen,
             )
             db.execute(
                 """INSERT INTO behavior_track_state(profile_id, track_id, state)
@@ -257,7 +306,7 @@ class BehaviorRepository:
                 "SELECT state FROM behavior_track_state WHERE profile_id=? AND track_id=?",
                 (profile_id, str(track_id)),
             ).fetchone()
-        return json.loads(row[0]) if row else {}
+            return _track_state(db, profile_id, track_id, row[0] if row else None)
 
     def load_track_states(self, profile_id: str) -> dict[str, dict]:
         profile_id = self._profile(profile_id)
@@ -266,7 +315,7 @@ class BehaviorRepository:
                 "SELECT track_id, state FROM behavior_track_state WHERE profile_id=?",
                 (profile_id,),
             ).fetchall()
-        return {track_id: json.loads(state) for track_id, state in rows}
+            return {tid: _track_state(db, profile_id, tid, raw) for tid, raw in rows}
 
     def save_track_state(self, profile_id: str, track_id: str, state: dict) -> None:
         profile_id = self._profile(profile_id)

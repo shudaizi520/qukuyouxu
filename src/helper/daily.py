@@ -74,6 +74,8 @@ def rolling_preserve_ids(before, tracks, behavior_events, published_at):
         if number_time(row.get('last_viewed_at')) > published_at
     }
     for event in behavior_events or []:
+        if event.get("kind") in ("high_rating", "low_rating", "neutral_rating", "explicit_like", "explicit_avoid"):
+            continue
         event_at = number_time(event.get('at') or event.get('viewed_at'))
         track_id = str(event.get('track_id') or event.get('id') or '')
         if track_id and event_at > published_at:
@@ -250,13 +252,15 @@ class DailyMixin:
             self, audience['tracks'], audience['features'], self.store.get('feedback', {}),
             daily, self.store.get('daily_history', []), audience['seed_ids'], now,
             self.store.get('installation_id') + '|' + day_at(now), behavior=behavior,
-            preserve_ids=preserve_ids,
+            preserve_ids=preserve_ids, learning_events=audience['events'],
+            refresh=bool(preserve_ids and published_at and day_at(published_at) < day_at(now)),
         )
         before_ids = [str(row.get('id')) for row in (before or {}).get('items', [])]
         selected_ids = [str(row.get('id')) for row in result.get('items', [])]
         result['rolling'] = {
             'mode': 'full' if force_full else 'rolling',
-            'retained': len(preserve_ids),
+            'retained': result['stats'].get('rolling_retained', len(preserve_ids)),
+            'rotated_unplayed': result['stats'].get('rotated_unplayed', 0),
             'consumed': max(0, len((before or {}).get('items', [])) - len(preserve_ids)),
             'unchanged': bool(before and selected_ids == before_ids
                               and len(selected_ids) == int(daily.get('size', 50))),

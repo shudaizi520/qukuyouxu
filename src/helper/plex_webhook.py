@@ -13,8 +13,8 @@ from starlette.responses import JSONResponse
 
 from .behavior import MAX_EVENT_AGE, MAX_EVENTS, recent_behavior_events
 from .behavior_store import BehaviorRepository
-from .playback_learning import advance_playback
-from .preference_model import materialize_track_state
+from .playback_learning import COMPLETION_RATIO, LISTEN_WEIGHTS, advance_playback
+from .preference_model import mark_discovery, materialize_track_state
 from .scoped_store import ScopedStore
 
 
@@ -136,13 +136,15 @@ def parse_webhook_payload(payload: dict):
         "kind": "neutral",
     }
     if event == "media.scrobble":
-        signal.update(value=1.0, kind="completed")
+        signal.update(value=LISTEN_WEIGHTS["effective_listen"], kind="effective_listen")
     elif event == "media.rate":
         rating = _number(metadata.get("userRating"), _number(payload.get("rating")))
         if rating is not None and rating >= 8:
             signal.update(value=1.0, kind="high_rating")
         elif rating is not None and 0 < rating <= 4:
             signal.update(value=-1.0, kind="low_rating")
+        elif rating is not None:
+            signal.update(kind="neutral_rating")
     elif event == "media.stop":
         duration = signal["duration_seconds"]
         offset = signal["offset_seconds"]
@@ -408,6 +410,7 @@ def apply_webhook_event(base_store, registry, payload, now=None):
         for key in ("machine", "account_id", "library_id", "player_id")
     )
     previous = sessions.get(identity) or {}
+    replay_evidence = []
     pending_replay_at = _number(previous.get("pending_replay_at"), None)
     if (
         pending_replay_at is not None
@@ -420,8 +423,8 @@ def apply_webhook_event(base_store, registry, payload, now=None):
         ratio = offset / duration_for_replay if duration_for_replay else 1.0
         progressed = elapsed >= max(30.0, min(duration_for_replay or offset, offset) * 0.5)
         if (signal["event"] == "media.stop" and ratio < 0.65) or progressed:
-            replay_signal = dict(signal, event="media.play", offset_seconds=0.0)
-            sessions, _ = advance_playback(
+            replay_signal = dict(signal, event="media.play", offset_seconds=0.0, replay=True)
+            sessions, replay_evidence = advance_playback(
                 sessions, replay_signal, pending_replay_at,
                 catalog_duration(store, signal["track_id"]),
             )
@@ -436,12 +439,31 @@ def apply_webhook_event(base_store, registry, payload, now=None):
         key: value for key, value in (store.get("webhook_seen", {}) or {}).items()
         if (_number(value, 0) or 0) >= now - 3600
     }
+    repo = BehaviorRepository(base_store)
+    if signal["event"] == "media.rate":
+        saved = repo.load_track_state(profile_id, signal["track_id"])
+        # Re-rating the same track after clearing it is a new transition.
+        delivery_playback_id = "rating:" + str(saved.get("rating_revision", 0))
+        previous_kind = saved.get("rating_kind", "neutral_rating")
     delivery_key = _event_key(signal, delivery_playback_id)
-    if delivery_key in seen:
+    # Some Plexamp deliveries have no offset. A pause following a resume is
+    # still a new pause even when the transport fields match an earlier one.
+    state_change = (
+        previous.get("track_id") == signal["track_id"] and
+        (previous.get("state"), signal["event"]) in {
+            ("media.resume", "media.pause"), ("media.pause", "media.resume"),
+        }
+    )
+    if delivery_key in seen and not state_change:
+        active = _number(previous.get("active_seconds"), 0) or 0
+        if previous.get("state") in ("media.play", "media.resume"):
+            active += max(0, now - previous.get("last_at", now))
+        duration = previous.get("duration") or 0
         if (
             signal["event"] == "media.play"
             and previous.get("track_id") == signal["track_id"]
-            and previous.get("completed")
+            and (previous.get("completed") or previous.get("pending_at") is not None
+                 or (previous.get("listen_weight") and duration and active >= COMPLETION_RATIO * duration))
         ):
             previous = dict(previous)
             previous["pending_replay_at"] = now
@@ -459,7 +481,7 @@ def apply_webhook_event(base_store, registry, payload, now=None):
     duration = catalog_duration(store, signal["track_id"])
     evidence_rows = []
     if signal["event"] == "media.rate":
-        if signal.get("value"):
+        if signal["kind"] != "neutral" and signal["kind"] != previous_kind:
             evidence_rows.append({
                 "event_key": delivery_key,
                 "track_id": signal["track_id"],
@@ -474,18 +496,11 @@ def apply_webhook_event(base_store, registry, payload, now=None):
     else:
         sessions, evidence_rows = advance_playback(sessions, signal, now, duration)
 
-    published = store.get("daily_published_view", {}) or {}
-    published_at = _number(published.get("published_at"), 0) or 0
-    discovery_ids = {
-        str(row.get("id") or "")
-        for row in published.get("items", []) or []
-        if isinstance(row, dict)
-        and row.get("bucket") in ("新鲜发现", "跨口味探索")
-    }
-    if now >= published_at:
-        for evidence in evidence_rows:
-            if str(evidence.get("track_id") or "") in discovery_ids:
-                evidence["discovery"] = True
+    published = store.get("daily_published_view") or {}
+    if replay_evidence:
+        mark_discovery(replay_evidence, published, pending_replay_at)
+    mark_discovery(evidence_rows, published, now)
+    evidence_rows = replay_evidence + evidence_rows
 
     resulting = sessions.get(identity) or {}
     resulting_playback_id = resulting.get("playback_id")
@@ -498,10 +513,9 @@ def apply_webhook_event(base_store, registry, payload, now=None):
             key=lambda item: _number(item[1].get("updated_at", item[1].get("last_at")), 0) or 0,
         )[-MAX_BEHAVIOR_SESSIONS:])
 
-    repo = BehaviorRepository(base_store)
     recorded = 0
     for evidence in evidence_rows:
-        recorded += int(repo.record_evidence(profile_id, evidence, now))
+        recorded += int(repo.record_evidence(profile_id, evidence, evidence["at"]))
     repo.prune(profile_id, now)
     event_count = repo.event_stats(profile_id, now)["count"]
     store.set_many({

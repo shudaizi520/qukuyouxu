@@ -5,7 +5,7 @@ import json
 import math
 
 HISTORY_KIND = "history_play"
-PLAYBACK_KINDS = frozenset({"completed", "substantial_listen", "confirmed_skip",
+PLAYBACK_KINDS = frozenset({"completed", "substantial_listen", "effective_listen", "confirmed_skip",
                             "observed_skip", "late_exit"})
 # Plex history timestamps are whole seconds; live delivery uses fractional seconds.
 MATCH_SECONDS = 2.0
@@ -75,7 +75,8 @@ def reconcile(db, profile_id, events, scope, now, max_age, event_values):
             known.add(row["event_key"])
             continue
         matches = [r for r in live[row["track_id"]]
-                   if abs(r[1] - row["at"]) <= MATCH_SECONDS and same_scope(r[2], row)
+                   if min(abs(r[1] - row["at"]), abs(r[2].get("first_listen_at", r[1]) - row["at"])) <= MATCH_SECONDS
+                   and same_scope(r[2], row)
                    and (not r[2].get("history_scope") or r[2]["history_scope"] == scope)]
         if len(matches) == 1:
             pk, at, extra = matches[0]
