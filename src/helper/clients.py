@@ -211,6 +211,7 @@ def parse_plex_track(e):
         'user_rating':_optional_number(a.get('userRating'),10),
         'view_count':_optional_number(a.get('viewCount'),10000000,True),
         'last_viewed_at':_optional_number(a.get('lastViewedAt'),4102444800,True),
+        'music_analysis_version':_optional_number(a.get('musicAnalysisVersion'),2147483647,True),
         'skip_count':_optional_number(a.get('skipCount'),10000000,True),
         'added_at':_optional_number(a.get('addedAt'),4102444800,True),
         'year':_optional_number(a.get('year') or str(a.get('originallyAvailableAt') or '')[:4],3000,True),
@@ -253,10 +254,10 @@ class PlexClient:
         self.session.headers.update(plex_headers(store,token,accept='application/xml'))
         self.machine=None
 
-    def _xml(self,path,method='GET',params=None):
+    def _xml(self,path,method='GET',params=None,*,timeout=(5,25)):
         if not path.startswith('/') or path.startswith('//'):raise PlexError('拒绝异常Plex路径')
         try:
-            with self.session.request(method,self.base+path,params=params,timeout=(5,25),allow_redirects=False,stream=True) as r:
+            with self.session.request(method,self.base+path,params=params,timeout=timeout,allow_redirects=False,stream=True) as r:
                 if method=='POST' and r.status_code in (400,401,403,404,422):
                     raise PlexWriteRejected(f'Plex返回HTTP {r.status_code}，请核对地址、Token和权限')
                 if r.status_code==404:raise PlexNotFound('Plex 中没有这个项目')
@@ -302,6 +303,27 @@ class PlexClient:
     def tracks(self,section):
         if not str(section).isdigit():raise ValueError('音乐资料库ID无效')
         return [parse_plex_track(e) for e in self._page(f'/library/sections/{section}/all','Track',{'type':10})]
+
+    def sonic_mode(self, section):
+        """Read only the two Plex switches relevant to Sonic Analysis."""
+        if not str(section).isdigit():
+            raise ValueError('音乐资料库ID无效')
+
+        def preference(path, name):
+            root = self._xml(path, timeout=(2, 3))
+            return next((row.get('value', '').lower() for row in root.findall('Setting')
+                         if row.get('id') == name), '')
+
+        enabled = preference(f'/library/sections/{section}/prefs', 'musicAnalysis')
+        if enabled in ('0', 'false'):
+            return 'disabled'
+        if enabled not in ('1', 'true'):
+            return 'unknown'
+        try:
+            mode = preference('/:/prefs', 'MusicAnalysisBehavior')
+        except PlexError:
+            return 'enabled'
+        return mode if mode in ('asap', 'scheduled', 'never') else 'enabled'
 
     def search_tracks(self,section,query,limit=40):
         """Let Plex filter each word across title/artist/album before sending rows."""

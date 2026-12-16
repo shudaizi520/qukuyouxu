@@ -7,9 +7,8 @@ import uuid
 
 import requests
 from fastapi import Request
+from .plex_sonic import sonic_snapshot
 from .plex_identity import (
-    APP_VERSION as VERSION,
-    PRODUCT as PLEX_PRODUCT,
     build_plex_auth_url,
     client_id as _client_id,
     plex_headers as _headers,
@@ -86,10 +85,6 @@ def calculate_category_overlaps(plan, min_tracks=10, jaccard_limit=0.70, contain
             })
     result.sort(key=lambda row: (-row["containment"], -row["jaccard"], row["left_title"], row["right_title"]))
     return result
-
-
-def _managed_source(store, category_id):
-    return next((row for row in store.get("sources", []) if row.get("id") == category_id), None)
 
 
 def _disabled_categories(store):
@@ -651,6 +646,7 @@ def attach_v036_routes(app, store, engine, body, ensure_idle):
                     "source": "official_login",
                 },
                 "plex_saved": official_saved(revised, pending.get("user", {}) or {}, resource, identity, sections),
+                "sonic_status": sonic_snapshot(plex, machine, section),
                 "daily_plan": None,
                 "plan": None,
                 "plex_reconnect_identity": {},

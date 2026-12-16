@@ -5,6 +5,7 @@ from .base import build_base_groups, BASE_POLICY, ERA_CATEGORIES, ALBUM_ERA_CATE
 from .match import normalize
 from .single import LANGUAGE_CATEGORIES
 from .metadata import prepare_catalog
+from .playlist_edits import available_members, available_track_ids
 from .album_metadata import attach_albums,base_track_fingerprint,coverage_dimensions,album_genre_eligibility
 
 DEFAULT_BASE={'enabled':False,'approved':False,'interval_hours':24}
@@ -40,7 +41,7 @@ class BaseMixin:
         with self.exclusive():return self._preview_base()
 
     def _preview_base(self):
-        from .engine import SafetyError, safe_error, fingerprint, state_ids, track_fingerprint
+        from .engine import SafetyError, safe_error, state_ids, track_fingerprint
         cfg=self.store.get('settings')
         if not cfg.get('plex_url') or not cfg.get('plex_token') or not cfg.get('section'):
             raise SafetyError('先配置Plex地址、Token和音乐资料库')
@@ -76,12 +77,12 @@ class BaseMixin:
                 raw.append({'id':cid,'title':title,'kind':'base','desired':[],'matched':0,
                             'evidence':{},'inferred_count':0,'blocked':[]})
         groups=[];base_ids=set()
+        available=available_track_ids(tracks)
         disabled={str(value) for value in (self.store.get('managed_disabled_categories',[]) or [])}
         scope=self.daily_scope()
         for g in raw:
             cid=g['id'];title=managed.get(cid,{}).get('title') or g['title']
-            from .playlist_edits import apply_manual_edits
-            desired=apply_manual_edits(self.store,'category',cid,list(g['desired']));blocked=[];current=None;add=desired[:];action='create'
+            desired=available_members(g['desired'],available);blocked=[];current=None;add=desired[:];action='create'
             if cid in disabled:blocked.append('已停止维护：保留 Plex 中现有歌单，不再自动写入')
             record=managed.get(cid) or {}
             if record.get('machine') and record.get('machine')!=identity['machine']:
@@ -132,7 +133,7 @@ class BaseMixin:
         with self.exclusive():return self._apply_base(plan_id,automatic)
 
     def _apply_base(self,plan_id,automatic=False,allowed_ids=None):
-        from .engine import SafetyError, safe_error, fingerprint, state_ids, track_fingerprint
+        from .engine import SafetyError, safe_error, fingerprint, track_fingerprint
         plan=self.store.get('base_plan');cfg=self.store.get('settings')
         if not plan or plan.get('policy')!=BASE_POLICY or plan.get('invalidated_reason'):
             raise SafetyError('基础分类年代规则已更新或预览已失效，请重新预览')
@@ -228,13 +229,3 @@ class BaseMixin:
                 raise SafetyError('先预览并确认写入一次基础分类，再开启自动维护')
         cfg['enabled']=enabled;self.store.set('base_settings',cfg);self.store.set('base_last_run',time.time())
         return {'message':'基础分类自动维护已开启' if enabled else '基础分类自动维护已暂停'}
-
-    def base_auto(self):
-        with self.exclusive():
-            cfg={**DEFAULT_BASE,**(self.store.get('base_settings') or {})}
-            if not cfg.get('enabled') or not cfg.get('approved') or cfg.get('approved_policy')!=BASE_POLICY:return {'written':0,'unchanged':0,'skipped':0,'errors':[]}
-            plan=self._preview_base();return self._apply_base(plan['id'],True)
-
-    def base_due(self,now=None):
-        now=now or time.time();cfg={**DEFAULT_BASE,**(self.store.get('base_settings') or {})}
-        return bool(cfg.get('enabled') and cfg.get('approved') and cfg.get('approved_policy')==BASE_POLICY and now-self.store.get('base_last_run',0)>=max(1,int(cfg.get('interval_hours',24)))*3600)

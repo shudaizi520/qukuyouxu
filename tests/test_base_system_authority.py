@@ -293,6 +293,16 @@ class BaseSystemAuthorityTests(unittest.TestCase):
         self.assertEqual(1, result["skipped"])
         self.assertEqual(original, self.plex.state)
 
+    def test_category_preview_matches_new_songs_against_current_plex_rows(self):
+        self.store.set("catalog", self.tracks[:1])
+        self.store.set("qq_tags", [{"id": "11", "name": "学习工作"}])
+        self.store.set("sources", [])
+        with patch.object(self.engine.qq, "fetch", return_value={"tracks": self.tracks}):
+            plan = self.engine.preview()
+        group = next(g for g in plan["groups"] if g["title"] == "工作陪伴")
+        self.assertEqual(["1", "2"], group["desired"])
+        self.assertEqual(0, self.plex.create_calls)
+
     def test_next_theme_update_restores_an_owned_playlist_changed_in_plex(self):
         cid = "theme:work"
         self.store.set("playlist_manual_edits", {

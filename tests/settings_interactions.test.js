@@ -37,6 +37,18 @@ async function runSettingsTests(source) {
     throw Error('Unexpected request: ' + path);
   }
   const start = source.indexOf('function renderRecipients(');
+  await check('Plex audio status distinguishes automatic, deferred and unavailable analysis', () => {
+    const first = source.indexOf('function sonicStatusText(');
+    const last = source.indexOf('function renderManagedUsers(', first);
+    const format = new Function(source.slice(first, last) + ';return sonicStatusText;')();
+    const ready = format({mode:'asap', analyzed:3, total:4});
+    assert(ready.includes('3/4') && ready.includes('入库'), 'new tracks and progress');
+    assert(format({mode:'scheduled'}).includes('定时'), 'scheduled only');
+    assert(format({mode:'disabled'}).includes('音乐库'), 'per-library switch');
+    assert(format({mode:'never'}).includes('服务器'), 'server switch');
+    assert(format({mode:'unknown', analyzed:3, total:4}).includes('3/4'), 'shared user progress');
+    assert(!format({mode:'unknown'}) && !format(), 'unknown cannot imply disabled');
+  });
   const end = source.indexOf('async function loadAvailablePeople()', start);
   assert(start >= 0 && end > start, 'Recipient rendering functions missing');
   const recipients = new Function('$', 'document', 'action', 'post', 'responseJson', 'refresh',
@@ -192,7 +204,7 @@ async function runStatusTests(source) {
     'plexHealth', 'plexDetail', 'qqHealth', 'qqDetail', 'jobHealth', 'jobDetail',
     'behaviorLearned', 'behaviorPreferred', 'behaviorCooled', 'behaviorActive',
     'behaviorConnection', 'behaviorStatus', 'managedCount', 'dailyManaged', 'lastRun',
-    'dailyDiagnostics', 'dailyBuckets', 'dailySimilarity', 'dailyExclusionDetails',
+    'dailyDiagnostics', 'dailyBuckets', 'dailySimilarity', 'dailyExclusionDetails', 'dailyExclusions',
     'events', 'statusDetails', 'eventHistory', 'refresh',
   ];
   const ids = Object.fromEntries(names.map(name => [name, element()]));
@@ -251,6 +263,24 @@ async function runStatusTests(source) {
       'Manual refresh did not permit a fresh diagnostics request');
     assert(calls.filter(path => path === '/api/status/details').length === 2,
       'Manual refresh did not permit a fresh history request');
+  });
+  await check('audio matching reports reference tracks and respects old diagnostics', async () => {
+    const latest = payloads['/api/daily/diagnostics'].latest;
+    Object.assign(latest, {algorithm_version:'test', similarity_source:'Plex 相似歌曲',
+      recent_seed_count:20, plex_similar_seed_count:20, sonic_seed_count:19});
+    await ids.refresh.onclick();
+    assert(ids.dailySimilarity.textContent.includes('19/20'), 'Expected 19 acoustic matches');
+    Object.assign(latest, {sonic_seed_count:0, similarity_error_count:2});
+    await ids.refresh.onclick();
+    assert(ids.dailySimilarity.textContent.includes('0/20') &&
+      ids.dailySimilarity.textContent.includes('2 首查询失败'), 'Missing fallback or errors');
+    latest.recent_seed_count = 0;
+    await ids.refresh.onclick();
+    assert(!ids.dailySimilarity.textContent.includes('0/0'), 'Empty history treated as failures');
+    delete latest.sonic_seed_count;
+    await ids.refresh.onclick();
+    assert(ids.dailySimilarity.textContent.includes('Plex 相似歌曲') &&
+      !ids.dailySimilarity.textContent.includes('0/20'), 'Legacy batch should retain its source');
   });
   return checks;
 }

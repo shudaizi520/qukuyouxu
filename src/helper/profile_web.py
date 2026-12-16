@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from fastapi import Request
 
 from .profiles import ProfileRegistry
+from .plex_sonic import public_sonic
 from .scoped_store import ScopedStore
 
 
@@ -140,6 +141,7 @@ def disconnect_profile_connection(store):
         "plex_login_pending": {},
         "plex_connection": None,
         "plex_saved": {},
+        "sonic_status": None,
         "plex_reconnect_identity": reconnect_identity,
         "daily_plan": None,
         "plan": None,
@@ -217,6 +219,9 @@ def attach_profile_routes(app, base_store, registry: ProfileRegistry, body, ensu
         rows = registry.list_public()
         for row in rows:
             scoped = ScopedStore(base_store, row["id"])
+            sonic = public_sonic(scoped.get("sonic_status"), row)
+            if sonic:
+                row["sonic"] = sonic
             row["controls"] = read_controls(scoped)
             row["behavior_enabled"] = row["controls"]["learning"]
             suspension = scoped.get("daily_auto_suspension") or {}

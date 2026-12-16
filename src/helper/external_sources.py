@@ -101,6 +101,14 @@ def make_track(position, title, artists, album="", duration_ms=0, source_id="", 
     }
 
 
+def playlist_revision(tracks):
+    payload = [
+        (row["source_track_id"], row["title"], row["artists"], row["album"], row["duration_ms"])
+        for row in tracks
+    ]
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
 def _safe_url(value, allowed_hosts):
     try:
         parsed = urlsplit(str(value or ""))

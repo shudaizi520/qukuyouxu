@@ -1,6 +1,7 @@
 """Daily Mix V2 adapter; Plex publication safeguards remain authoritative."""
 import time
 from .recommend import recommend
+from .playlist_sync import has_unresolved_snapshots
 from .daily_mix_v2 import POLICY_VERSION, recommend_rotating_v2, save_v2_plan
 
 def current_daily_signature(engine):
@@ -46,8 +47,7 @@ def reconciliation_state(engine):
     store=engine.store
     managed=store.get('daily_managed')
     if not managed:raise SafetyError('没有已托管的每日歌单；不会按名称接管其他歌单。')
-    if any(s.get('category_id')=='daily' and s.get('status') in ('prepared','uncertain','restoring')
-           for s in store.get('snapshots',[])):
+    if has_unresolved_snapshots(store, 'daily'):
         raise SafetyError('存在未完成写入，请先使用原有安全修复入口。')
     p=engine.plex_factory(store.get('settings'));identity=p.identity()
     if managed.get('scope')!=engine.daily_scope() or managed.get('machine')!=identity['machine']:

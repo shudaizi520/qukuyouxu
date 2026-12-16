@@ -1,7 +1,6 @@
 """Independent HTTPS metadata-only session; never inherits the Plex session."""
 import json
 import time
-from urllib.parse import urlsplit
 import requests
 from .single import MID,parse_detail,parse_search,SingleSourceError,SinglePaused
 

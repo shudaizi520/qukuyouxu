@@ -11,7 +11,8 @@ from .external_playlist_sync import (
     create_or_reconcile_external_playlist, delete_owned_external_playlist,
     external_marker, playlist_fingerprint,
 )
-from .external_sources import ExternalSourceError, parse_uploaded_playlist, recognize_source, refresh_needs_confirmation
+from .external_sources import parse_uploaded_playlist, recognize_source, refresh_needs_confirmation
+from .playlist_edits import apply_manual_edits
 from .external_store import ExternalRepository
 from .match import Catalog
 from .managed_playlist_sync import PlaylistOrderPending
@@ -158,28 +159,30 @@ class ExternalPlaylistService:
                 legacy_managed.get("order_pending") or legacy_managed.get("order_attention")
             )),
         )
-        sync = self._sync_managed(source, plex, rows)
+        sync = self._sync_managed(source, plex, rows, tracks)
         self._record(source["id"], kind, "completed", started, "刷新完成", counts=_counts(rows))
         return {"source_id": source["id"], "status": "updated", "counts": _counts(rows), "sync": sync}
 
-    def _sync_managed(self, source, plex, rows):
-        managed = self._adopt_live_managed(source, plex)
-        if not managed:
-            return None
+    def _desired_members(self, source_id, rows, tracks):
+        """Keep the source order and apply private edits against the same Plex read."""
         by_key = {row["source_track_key"]: row for row in rows}
-        desired = []
+        source_ids = []
         seen = set()
-        for track in self.repository.list_tracks(self.profile_id, source["id"]):
+        for track in self.repository.list_tracks(self.profile_id, source_id):
             match_row = by_key.get(track["source_track_key"]) or {}
             track_id = str(match_row.get("plex_track_id") or "")
             if match_row.get("status") == "matched" and track_id and track_id not in seen:
-                desired.append(track_id)
+                source_ids.append(track_id)
                 seen.add(track_id)
-        if not desired:
-            return _no_matches(managed)
-        source_ids = list(desired)
-        from .playlist_hub import apply_manual_edits
-        desired = apply_manual_edits(self.store, "external", source["id"], desired)
+        if not source_ids:
+            return [], []
+        return source_ids, apply_manual_edits(self.store, "external", source_id, source_ids, catalog=tracks)
+
+    def _sync_managed(self, source, plex, rows, tracks):
+        managed = self._adopt_live_managed(source, plex)
+        if not managed:
+            return None
+        source_ids, desired = self._desired_members(source["id"], rows, tracks)
         if not desired:
             return _no_matches(managed)
         sync_source = {**source, "title": managed["title"]}
@@ -321,20 +324,9 @@ class ExternalPlaylistService:
         rows = self.repository.list_matches(self.profile_id, source["id"])
         if not rows or any(row.get("catalog_revision") != catalog_revision for row in rows):
             rows = self._match_with_catalog(source["id"], tracks, catalog_revision)
-        by_key = {row["source_track_key"]: row for row in rows}
-        desired = []
-        seen = set()
-        for track in self.repository.list_tracks(self.profile_id, source["id"]):
-            row = by_key.get(track["source_track_key"]) or {}
-            track_id = str(row.get("plex_track_id") or "")
-            if row.get("status") == "matched" and track_id and track_id not in seen:
-                desired.append(track_id)
-                seen.add(track_id)
-        if not desired:
+        source_ids, desired = self._desired_members(source["id"], rows, tracks)
+        if not source_ids:
             raise _safety("没有可靠匹配的本地歌曲，不能创建 Plex 歌单")
-        source_ids = list(desired)
-        from .playlist_hub import apply_manual_edits
-        desired = apply_manual_edits(self.store, "external", source["id"], desired)
         if not desired:
             raise _safety("个人调整后没有可写入的歌曲")
         managed = self.repository.get_managed(self.profile_id, source["id"])
@@ -399,7 +391,7 @@ class ExternalPlaylistService:
         for source in sources:
             try:
                 rows = self._match_with_catalog(source["id"], tracks, revision)
-                sync = self._sync_managed(source, plex, rows)
+                sync = self._sync_managed(source, plex, rows, tracks)
                 counts = _counts(rows)
                 result["matched"] += counts["matched"]
                 result["missing"] += counts["missing"]
@@ -436,7 +428,7 @@ class ExternalPlaylistService:
             started = self.clock()
             try:
                 rows = self._match_with_catalog(source["id"], tracks, revision)
-                sync = self._sync_managed(source, plex, rows)
+                sync = self._sync_managed(source, plex, rows, tracks)
                 if sync and sync["status"] == "updated":
                     self.repository.clear_failure(self.profile_id, source["id"])
                     self._record(source["id"], "order_retry", "completed", started, "顺序已自动对齐")

@@ -10,12 +10,12 @@ import hashlib
 import inspect
 import math
 import re
-import time
 import unicodedata
 
 from fastapi import Request
 
-from .behavior import profile_behavior_subject
+from .behavior import nonnegative_number as _number, profile_behavior_subject
+from .plex_similarity import read_plex_similar
 from .recommend import diagnostic_display
 
 
@@ -74,14 +74,6 @@ class PlexHistoryIsolationError(RuntimeError):
     """Plex history could not be tied to exactly one intended account."""
 
 
-def _number(value, default=0.0):
-    try:
-        number = float(value)
-        return number if math.isfinite(number) and number >= 0 else default
-    except (TypeError, ValueError, OverflowError):
-        return default
-
-
 def _normal(value):
     value = unicodedata.normalize("NFKC", str(value or "")).casefold()
     return "".join(char for char in value if unicodedata.category(char)[:1] in ("L", "N"))
@@ -121,31 +113,23 @@ def recent_positive_play_times(tracks, play_events, now, limit=20, max_days=180)
     if play_events is not None:
         for event in play_events:
             kind = str(event.get("kind") or "").casefold()
-            if "skip" in kind or _number(event.get("value"), 0) < 0:
+            if "skip" in kind or kind == "low_rating" or _number(event.get("value", 0), -1) < 0:
                 continue
             tid = str(event.get("id") or event.get("track_id") or "")
             viewed = _number(event.get("viewed_at") or event.get("at"))
-            if tid in allowed and viewed >= cutoff:
+            if tid in allowed and cutoff <= viewed <= now:
                 latest[tid] = max(latest.get(tid, 0), viewed)
     else:
         for row in tracks:
             viewed = _number(row.get("last_viewed_at"))
-            if viewed >= cutoff:
+            if cutoff <= viewed <= now:
                 latest[str(row.get("id", ""))] = viewed
     ordered = sorted(latest.items(), key=lambda item: (-item[1], item[0]))[:max(1, int(limit))]
     return dict(ordered)
 
 
-def _recent_play_times(tracks, play_events, now, recent_days=None):
-    return recent_positive_play_times(
-        tracks, play_events, now,
-        limit=POLICY["recent_seed_limit"], max_days=POLICY["recent_max_days"],
-    )
-
-
 def _recent_seed_ids(tracks, play_events, now, recent_days, limit):
-    latest = recent_positive_play_times(tracks, play_events, now, limit=limit)
-    return [key for key, _ in sorted(latest.items(), key=lambda item: (-item[1], item[0]))[:limit]]
+    return list(recent_positive_play_times(tracks, play_events, now, limit=limit, max_days=recent_days))
 
 
 def _history_keys(rows, now, window_days):
@@ -670,27 +654,6 @@ def read_plex_history_cached(
     return events, state, "incremental" if history_watermark else "full"
 
 
-def read_plex_similar(client, seed_id, limit=30):
-    if not str(seed_id).isdigit():
-        return []
-    for suffix in ("nearest", "similar"):
-        try:
-            root = client._xml(
-                f"/library/metadata/{seed_id}/{suffix}",
-                params={"type": 10, "limit": int(limit)},
-            )
-            result = []
-            for item in list(root.findall("Track")) + list(root.findall("Metadata")):
-                tid = str(item.get("ratingKey") or "")
-                if tid.isdigit() and tid != str(seed_id) and tid not in result:
-                    result.append(tid)
-            if result:
-                return result[:limit]
-        except Exception:
-            continue
-    return []
-
-
 def recommend_rotating_v035(engine, base_recommend, *args, **kwargs):
     """Adapter for the existing v0.3.4 DailyMixin recommendation call."""
     preserve_ids = kwargs.pop("preserve_ids", None)
@@ -715,7 +678,6 @@ def recommend_rotating_v035(engine, base_recommend, *args, **kwargs):
         legacy_ids = []
         warnings.append("旧版偏好评分暂不可用；Plex 历史推荐仍可正常生成。")
     events = None
-    similarities = {}
     cache = dict(engine.store.get("daily_similarity_cache", {}) or {})
     plex_mode = "真实播放历史"
     plex_history_account_scoped = False
@@ -753,15 +715,8 @@ def recommend_rotating_v035(engine, base_recommend, *args, **kwargs):
             plex = engine.plex_factory(plex_settings)
         except Exception:
             plex = None
-    for seed_id in recent:
-        key = scope + ":" + seed_id
-        saved = cache.get(key) or {}
-        if 0 <= now - _number(saved.get("fetched_at")) < 7 * DAY and isinstance(saved.get("ids"), list):
-            similarities[seed_id] = [str(value) for value in saved["ids"] if str(value).isdigit()]
-        elif plex is not None:
-            ids = read_plex_similar(plex, seed_id, POLICY["similar_per_seed"])
-            similarities[seed_id] = ids
-            cache[key] = {"fetched_at": now, "ids": ids}
+    matches = read_plex_similar(plex, recent, values["tracks"], cache, scope, now, POLICY["similar_per_seed"])
+    similarities = {key: row["ids"] for key, row in matches.items()}
     similarity_source = "Plex 相似歌曲" if any(similarities.values()) else "曲库关系"
     result = select_daily_mix(
         values["tracks"], values["features"], values["feedback"], values["settings"],

@@ -50,7 +50,7 @@ class DailyInactivityTests(unittest.TestCase):
         self.history = []
         for name, value in (("resolve_profile_playback_account", ("10", {})),
                             ("read_plex_history_cached", (self.history, {}, "cache")),
-                            ("read_plex_similar", [])):
+                            ("read_plex_similar", {})):
             mocked = patch("helper.daily_mix_v2." + name, return_value=value)
             mocked.start()
             self.addCleanup(mocked.stop)
@@ -60,6 +60,17 @@ class DailyInactivityTests(unittest.TestCase):
 
     def members(self):
         return [x["id"] for x in self.plex.playlist_state(self.store.get("daily_managed")["id"])["items"]]
+
+    def test_first_generation_and_later_previews_use_one_track_list_each(self):
+        self.assertEqual(240, self.store.get("sonic_status")["total"])
+        self.plex.catalog[0]["music_analysis_version"] = 1
+        with patch.object(self.plex, "tracks", wraps=self.plex.tracks) as tracks, \
+             patch.object(self.plex, "sonic_mode", create=True, side_effect=TimeoutError):
+            self.engine.preview_daily(now=NOW + DAY)
+        tracks.assert_called_once_with("15")
+        status = self.store.get("sonic_status")
+        self.assertEqual(("unknown", 1, 240), (status["mode"], status["analyzed"], status["total"]))
+        self.assertEqual(self.initial, self.members())
 
     def test_idle_checks_preserve_order_history_and_learning_until_playback_resumes(self):
         keys = ("daily_history", "daily_managed", "daily_published_view", "snapshots")

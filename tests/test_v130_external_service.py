@@ -97,6 +97,7 @@ class ExternalServiceV130Tests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_import_match_publish_and_later_rematch_preserve_source_order(self):
+        self.store.set("catalog", list(self.plex.catalog))
         imported = self.service.import_source(value=QQ_URL)
         self.assertEqual({"matched": 2, "review": 1, "missing": 1, "ignored": 0}, imported["counts"])
 
@@ -110,6 +111,15 @@ class ExternalServiceV130Tests(unittest.TestCase):
         result = self.service.rematch_missing()
         self.assertEqual(["10", "20", "30"], self.plex.playlist_ids(published["playlist_id"]))
         self.assertEqual(0, result["missing"])
+
+    def test_private_import_uses_live_availability_and_keeps_manual_choices(self):
+        self.store.set("catalog", self.plex.catalog[:1])
+        imported = self.service.import_source(value=QQ_URL)
+        self.store.set("playlist_manual_edits", {
+            "external:" + imported["id"]: {"exclude": ["10"], "include": ["40", "999"]},
+        })
+        published = self.service.publish(imported["id"], "私人收藏", imported["revision"])
+        self.assertEqual(["30", "40"], self.plex.playlist_ids(published["playlist_id"]))
 
     def test_legacy_order_flag_does_not_freeze_source_additions_or_removals(self):
         imported = self.service.import_source(value=QQ_URL)

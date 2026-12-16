@@ -30,6 +30,19 @@ async function refresh() {
   return summary;
 }
 
+function dailySimilarityText(data) {
+  const total = data.recent_seed_count;
+  const matched = data.sonic_seed_count;
+  if (!Number.isInteger(matched) || !Number.isInteger(total)) {
+    return data.similarity_source ? `相近歌曲依据 · ${data.similarity_source}` : '';
+  }
+  if (!total) return '暂无近期参考歌曲，未使用音频匹配';
+  const parts = [`Plex 音频匹配 ${matched}/${total} 首参考歌曲`];
+  if (!matched) parts.push(data.similarity_source || '曲库关系');
+  if (data.similarity_error_count) parts.push(`${data.similarity_error_count} 首查询失败`);
+  return parts.join(' · ');
+}
+
 function renderDailyDiagnostics(data) {
   const ready = !!data.algorithm_version;
   const view = data.display || {};
@@ -43,9 +56,7 @@ function renderDailyDiagnostics(data) {
     ? `稳定喜好 ${buckets.stable || 0} · 近期口味 ${buckets.recent || 0} · `
       + `久未重听 ${buckets.rediscovery || 0} · 曲库探索 ${buckets.exploration || 0}`
     : '';
-  $('dailySimilarity').textContent = ready && data.similarity_source
-    ? `相近歌曲依据 · ${data.similarity_source}`
-    : '';
+  $('dailySimilarity').textContent = ready ? dailySimilarityText(data) : '';
   const details = $('dailyExclusionDetails');
   details.hidden = !ready;
   if (!ready) {

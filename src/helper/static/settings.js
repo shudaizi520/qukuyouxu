@@ -121,7 +121,6 @@ async function refresh(){
  render(s,saved);renderOfficialSections(libraryResult.status==='fulfilled'?libraryResult.value.items:[],saved.library?.id||'');
  if(automationResult.status==='fulfilled')renderAutomation(automationResult.value.value);
 }
-function profileKind(kind){return {owner:'管理员',home:'家庭成员',shared:'共享朋友'}[kind]||'Plex 用户';}
 function controlsCell(profile,key,label){
  const cell=document.createElement('label');cell.className='settings-control-cell';
  const caption=document.createElement('span');caption.className='settings-mobile-label';caption.textContent=label;
@@ -134,6 +133,17 @@ function controlsCell(profile,key,label){
  };
  cell.append(caption,input);return cell;
 }
+function sonicStatusText(sonic){
+ if(!sonic)return '';
+ const mode={
+  asap:'新歌入库时分析',scheduled:'仅定时分析',enabled:'音乐库已开启分析',
+  disabled:'请管理员在 Plex 音乐库中开启音频分析',
+  never:'请管理员在 Plex 服务器中开启音频分析',
+ }[sonic.mode];
+ const count=sonic.total>0&&(sonic.analyzed>0||['asap','scheduled','enabled'].includes(sonic.mode))
+  ?'音频已分析 '+sonic.analyzed+'/'+sonic.total:'';
+ return [count,mode].filter(Boolean).join(' · ');
+}
 function renderManagedUsers(){
  const list=$('managedUserList');list.replaceChildren();
  for(const row of plexProfiles){
@@ -143,6 +153,11 @@ function renderManagedUsers(){
   const text=document.createElement('div');const name=document.createElement('strong');name.textContent=profileDisplayName(row);
   const library=document.createElement('span');library.className='settings-library-name';library.textContent=row.library?.name||row.library?.id||'未选择音乐库';
   text.append(name,library);
+  const sonic=sonicStatusText(row.sonic);
+  if(sonic){
+   const detail=document.createElement('span');detail.className='settings-library-name';
+   detail.textContent=sonic;detail.title='上次连接或读取曲库时的 Plex 音频分析状态';text.append(detail);
+  }
   const status=row.removal||row.preparation||row.daily_status;
   if(status){const preparing=!!row.preparation&&!row.removal;
    const label=row.removal?(status.status==='needs_attention'?'清理需处理':status.status==='legacy_cleanup_required'?'旧档案待清理':'正在移除'):preparing?(status.status==='needs_attention'?'生成需处理':status.status==='waiting_for_data'?'等待曲库数据':'正在生成'):'推荐需核对';

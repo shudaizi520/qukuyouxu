@@ -124,6 +124,22 @@ def test_safety_pause_is_visible_even_when_daily_control_is_off(tmp_path):
     assert music["daily_status"] == {"status": "needs_attention", "reason": "歌单需要核对"}
 
 
+def test_profiles_show_only_their_own_cached_audio_progress(tmp_path):
+    base = Store(tmp_path)
+    registry = ProfileRegistry(base)
+    _profile(registry, "music", "11")
+    _profile(registry, "classic", "15")
+    ScopedStore(base, "music").set("sonic_status", {
+        "machine": "server-a", "section": "11", "mode": "asap", "analyzed": 2, "total": 3,
+    })
+    app = FastAPI()
+    attach_profile_routes(app, base, registry, lambda _: None, lambda: None)
+    route = next(r for r in app.routes if r.path == "/api/plex/profiles")
+    rows = {r["id"]: r for r in asyncio.run(route.endpoint())["items"]}
+    assert rows["music"]["sonic"] == {"mode": "asap", "analyzed": 2, "total": 3}
+    assert "sonic" not in rows["classic"]
+
+
 def test_disabled_smart_switch_blocks_managed_retry(tmp_path):
     base = Store(tmp_path)
     registry = ProfileRegistry(base)

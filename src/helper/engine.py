@@ -11,7 +11,8 @@ from .names import short_title, TITLE_POLICY
 from .rename import RenamingMixin
 from .daily import DailyMixin
 from .metadata import prepare_catalog
-from .match import Catalog, match, normalize, title_key, artist_key, flags
+from .match import Catalog, match
+from .playlist_edits import available_members, available_track_ids, clear_generated_manual_edits
 from .library_discovery import DISCOVERY_POLICY, discovery_min_tracks, prepare_discovery_sources
 
 class SafetyError(ValueError): pass
@@ -23,6 +24,26 @@ def digest(value):
 def state_ids(state):return [str(x['id']) for x in state['items']]
 def fingerprint(state):return digest({'title':state['title'],'summary':state.get('summary',''),'ids':state_ids(state)})
 def track_fingerprint(t):return digest({k:t.get(k) for k in ('id','title','artist','album','duration','available','guid','paths')})
+
+
+def mix_fingerprints(tracks, selected):
+    return {str(t["id"]): track_fingerprint(t) for t in tracks
+            if str(t["id"]) in selected and t.get("available", True)}
+
+
+def verified_mix_ids(plan, tracks):
+    """Publish the entire preview or stop. A cached catalog may predate new music."""
+    ids = [str(row["id"]) for row in plan["items"]]
+    selected = set(ids)
+    expected = plan.get("track_fingerprints", {})
+    current = mix_fingerprints(tracks, selected)
+    if (not ids or len(ids) != len(selected)
+            or any(not tid.isdigit() or tid not in current
+                   or current[tid] != expected.get(tid) for tid in ids)):
+        raise SafetyError("候选歌曲在预览后变化或不可用，未写入，请重新预览")
+    return ids
+
+
 def query_key(t):return digest({k:t.get(k) for k in ('title','artist','album','duration')})
 def safe_error(exc):
     return str(exc)[:300] if isinstance(exc,(PlexError,SourceError,SafetyError)) else f'{type(exc).__name__}：操作失败；未自动重复写入，请检查环境或联系维护者'
@@ -61,7 +82,6 @@ def retain_snapshots(rows,referenced_ids,now,days=365,per_stream=50):
 
 class Engine(RenamingMixin, DailyMixin):
     def __init__(self,store,plex_factory=None,qq=None):
-        from .playlist_edits import clear_generated_manual_edits
         clear_generated_manual_edits(store)
         self.store=store;self.gate=threading.Lock();self.job_gate=threading.Lock();self.stop=threading.Event();self.workflow_pause=threading.Event()
         self.plex_factory=plex_factory or (lambda cfg:PlexClient(cfg['plex_url'],cfg['plex_token'],store=self.store))
@@ -125,6 +145,7 @@ class Engine(RenamingMixin, DailyMixin):
         effective,audit=prepare_catalog(tracks,self.store.get('metadata_overrides',{}))
         self.store.set('metadata_audit',audit)
         catalog=Catalog(effective)
+        available=available_track_ids(tracks)
         if hasattr(self.qq,'prepare_run'):self.qq.prepare_run(self.store,cfg.get('source_hours',24)*3600,force_sources,self.progress)
         tags=self.store.get('qq_tags',[]) or []
         if not tags:
@@ -157,7 +178,7 @@ class Engine(RenamingMixin, DailyMixin):
                 cache[cid]=entry;self.store.set('cache',cache)
                 self._check_workflow_pause()
             error=entry.get('error','')
-            title=managed.get(cid,{}).get('title') or short_title(src['name']); desired=[];unmatched=[];matched_rows=[];matches=set(); blocked=[]
+            title=managed.get(cid,{}).get('title') or short_title(src['name']); desired=[];unmatched=[];matched_rows=[];blocked=[]
             if error:blocked.append('来源刷新失败（保留缓存但暂停写入）：'+error)
             if not entry.get('data'):blocked.append('尚未取得完整来源')
             if changed_source and entry.get('source_signature')!=source_sig:blocked.append('分类来源范围已变化，尚未成功读取新版范围')
@@ -170,13 +191,12 @@ class Engine(RenamingMixin, DailyMixin):
                     else:r={'status':'override_missing','id':None,'candidates':[]}
                 row={**q,**r,'query_key':key}
                 if r['id']:
-                    if r['id'] not in matches:desired.append(r['id']);matches.add(r['id'])
+                    desired.append(r['id'])
                     matched_rows.append({'source':q,'local':catalog.by_id[r['id']],'manual':bool(ov)})
                 else:
                     row['candidate_details']=[catalog.by_id[k] for k in r['candidates'] if k in catalog.by_id]
                     unmatched.append(row)
-            from .playlist_edits import apply_manual_edits
-            desired=apply_manual_edits(self.store,'category',cid,desired);matches=set(desired)
+            desired=available_members(desired,available)
             current=None;action='create';add=desired[:]
             record=managed.get(cid) or {}
             if record.get('machine') and record.get('machine')!=identity['machine']:
@@ -202,7 +222,7 @@ class Engine(RenamingMixin, DailyMixin):
             elif any(x.get('title')==title for x in playlists):
                 blocked.append('已存在同名未托管歌单：不会接管或覆盖')
             if len(desired)<minimum_tracks:blocked.append('本地可靠匹配不足最低歌曲数；不创建稀疏或空歌单')
-            covered.update(matches)
+            covered.update(desired)
             groups.append({'id':cid,'title':title,'kind':src['kind'],'source_title':entry.get('data',{}).get('title',''),
                            'fetched_at':entry.get('fetched_at'), 'origins':entry.get('data',{}).get('origins',[]) or [{'title':entry.get('data',{}).get('title',''),'url':entry.get('data',{}).get('url','')}],
                            'total':len(entry.get('data',{}).get('tracks',[])),'matched':len(desired),'desired':desired,'add':add,

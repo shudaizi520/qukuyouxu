@@ -46,19 +46,19 @@ def profile_behavior_identity(store):
     return subject["account_id"], subject["username"]
 
 
-def _number(v,default=0.0):
+def nonnegative_number(value, default=0.0):
     try:
-        n=float(v)
-        return n if math.isfinite(n) and n>=0 else default
-    except (TypeError,ValueError,OverflowError):
+        number = float(value)
+        return number if math.isfinite(number) and number >= 0 else default
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
 def _classify(state):
-    duration=max(1.0,_number(state.get('duration_seconds'),1.0))
-    observed=_number(state.get('observed_seconds'))
-    offset=_number(state.get('offset_seconds'))
-    first=_number(state.get('first_offset'))
+    duration=max(1.0,nonnegative_number(state.get('duration_seconds'),1.0))
+    observed=nonnegative_number(state.get('observed_seconds'))
+    offset=nonnegative_number(state.get('offset_seconds'))
+    first=nonnegative_number(state.get('first_offset'))
     ratio=offset/duration
     # Completion is credible only when the tracker saw the track near its beginning,
     # or actually observed at least 75% progression. This avoids treating a seek as listening.
@@ -73,7 +73,7 @@ def recent_behavior_events(events, now):
     """Return only behavior evidence still eligible for learning and display."""
     return [
         row for row in (events or [])
-        if isinstance(row, dict) and 0 <= now - _number(row.get('at'), now + 1) <= MAX_EVENT_AGE
+        if isinstance(row, dict) and 0 <= now - nonnegative_number(row.get('at'), now + 1) <= MAX_EVENT_AGE
     ]
 
 
@@ -81,7 +81,7 @@ def behavior_profile(events,now,excluded_ids=None):
     excluded_ids={str(value) for value in (excluded_ids or ())}
     grouped={}
     for e in recent_behavior_events(events, now):
-        age=now-_number(e.get('at'))
+        age=now-nonnegative_number(e.get('at'))
         if age<0 or age>MAX_EVENT_AGE:continue
         tid=str(e.get('track_id',''))
         if not tid.isdigit() or tid in excluded_ids:continue
@@ -89,10 +89,10 @@ def behavior_profile(events,now,excluded_ids=None):
     out={}
     skip_kinds={'fast_skip','early_exit','observed_skip'}
     for tid,rows in grouped.items():
-        rows=sorted(rows,key=lambda e:_number(e.get('at')))
+        rows=sorted(rows,key=lambda e:nonnegative_number(e.get('at')))
         positives=[];explicit_negatives=[];skips=[]
         for e in rows:
-            at=_number(e.get('at'));value=float(e.get('value') or 0);kind=str(e.get('kind') or '')
+            at=nonnegative_number(e.get('at'));value=float(e.get('value') or 0);kind=str(e.get('kind') or '')
             if value>0:positives.append((at,value))
             elif value<0 and kind in skip_kinds:skips.append((at,value))
             elif value<0:explicit_negatives.append((at,value))
@@ -124,7 +124,7 @@ def behavior_profile(events,now,excluded_ids=None):
             'positive':len(positives),'negative':len(explicit_negatives)+len(skips),
             'recent_positive':recent_positive,'recent_skip_days':recent_skip_days,
             'fatigue_days':fatigue_days,'cooldown_until':cooldown_until,
-            'last_event':max((_number(e.get('at')) for e in rows),default=0.0),
+            'last_event':max((nonnegative_number(e.get('at')) for e in rows),default=0.0),
         }
     return out
 
@@ -136,9 +136,9 @@ class BehaviorTracker:
         value,kind=_classify(state)
         if not value:return 0
         event={'track_id':str(state['track_id']),'value':value,'kind':kind,'at':now,
-               'observed_seconds':round(_number(state.get('observed_seconds')),3),
-               'offset_seconds':round(_number(state.get('offset_seconds')),3),
-               'duration_seconds':round(_number(state.get('duration_seconds')),3),
+               'observed_seconds':round(nonnegative_number(state.get('observed_seconds')),3),
+               'offset_seconds':round(nonnegative_number(state.get('offset_seconds')),3),
+               'duration_seconds':round(nonnegative_number(state.get('duration_seconds')),3),
                'user':str(state.get('user',''))[:120]}
         # One finalization per active state; state disappears or changes immediately after this.
         events.append(event);return 1
@@ -160,15 +160,15 @@ class BehaviorTracker:
             seen.add(sid);prev=previous.get(sid)
             if prev and str(prev.get('track_id'))!=tid:
                 new_events+=self._finalize(prev,now,events);prev=None
-            offset=_number(raw.get('offset_seconds'));duration=_number(raw.get('duration_seconds'))
+            offset=nonnegative_number(raw.get('offset_seconds'));duration=nonnegative_number(raw.get('duration_seconds'))
             if duration<=0:continue
             if prev:
-                elapsed=max(0.0,now-_number(prev.get('last_sample_at'),now))
-                delta=offset-_number(prev.get('offset_seconds'))
-                observed=_number(prev.get('observed_seconds'))
+                elapsed=max(0.0,now-nonnegative_number(prev.get('last_sample_at'),now))
+                delta=offset-nonnegative_number(prev.get('offset_seconds'))
+                observed=nonnegative_number(prev.get('observed_seconds'))
                 # Only count plausible forward playback; large seeks do not inflate listened time.
                 if 0<=delta<=max(5.0,elapsed*2.5):observed+=delta
-                started=_number(prev.get('started_at'),now);first=_number(prev.get('first_offset'))
+                started=nonnegative_number(prev.get('started_at'),now);first=nonnegative_number(prev.get('first_offset'))
             else:
                 observed=0.0;started=now;first=offset
             current[sid]={'session_id':sid,'track_id':tid,'title':str(raw.get('title',''))[:300],
@@ -179,7 +179,7 @@ class BehaviorTracker:
         for sid,prev in previous.items():
             if sid not in current and sid not in seen:new_events+=self._finalize(prev,now,events)
         cutoff=now-MAX_EVENT_AGE
-        events=[e for e in events if _number(e.get('at'))>=cutoff][-MAX_EVENTS:]
+        events=[e for e in events if nonnegative_number(e.get('at'))>=cutoff][-MAX_EVENTS:]
         self.store.set_many({'behavior_sessions':current,'behavior_events':events,
                              'behavior_status':{'updated_at':now,'active':len(current),'event_count':len(events),'new_events':new_events,'user_filter':wanted}})
         return {'sampled':len(rows),'active':len(current),'new_events':new_events,'status':'ok'}

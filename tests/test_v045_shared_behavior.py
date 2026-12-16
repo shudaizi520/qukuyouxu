@@ -57,6 +57,9 @@ class _Engine:
 
 
 class _ReconnectPlex:
+    def sonic_mode(self, section):
+        return "asap" if section == "15" else "disabled"
+
     def identity(self):
         return {"machine": "machine-a", "server": "Main", "version": "1.0"}
 
@@ -236,6 +239,7 @@ class ManagedReconnectTests(unittest.TestCase):
 
             self.assertEqual("15", result["section"])
             self.assertEqual("15", store.get("settings")["section"])
+            self.assertEqual("asap", store.get("sonic_status")["mode"])
             self.assertEqual({}, store.get("plex_reconnect_identity"))
             self.assertTrue(all(row.get("plex_token") for row in engine.settings_seen))
 

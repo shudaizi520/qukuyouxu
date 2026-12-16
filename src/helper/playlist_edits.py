@@ -25,24 +25,28 @@ def clear_generated_manual_edits(store):
             store.set_many(changes)
 
 
-def apply_manual_edits(store, kind, key, desired):
+def available_track_ids(catalog):
+    return {
+        str(row["id"]) for row in catalog
+        if isinstance(row, dict) and row.get("available", True) and str(row.get("id") or "").isdigit()
+    }
+
+
+def available_members(desired, available):
+    return list(dict.fromkeys(tid for tid in map(str, desired) if tid in available))
+
+
+def apply_manual_edits(store, kind, key, desired, *, catalog=None):
     """Keep generated members, or apply private inclusions/exclusions safely."""
     edits = {} if kind in GENERATED_KINDS else (
         (store.get("playlist_manual_edits", {}) or {}).get(str(kind) + ":" + str(key), {}) or {}
     )
     excluded = {str(value) for value in edits.get("exclude", []) if str(value).isdigit()}
     included = [str(value) for value in edits.get("include", []) if str(value).isdigit()]
-    catalog = list(store.get("catalog", []) or [])
-    available = {
-        str(row.get("id")) for row in catalog
-        if isinstance(row, dict) and row.get("available", True) and str(row.get("id") or "").isdigit()
-    }
-    if not catalog:
-        available = {str(value) for value in [*(desired or []), *included] if str(value).isdigit()}
-    result, seen = [], set()
-    for value in [*map(str, desired or []), *included]:
-        if value in excluded or value in seen or value not in available:
-            continue
-        result.append(value)
-        seen.add(value)
-    return result
+    candidates = [*(desired or []), *included]
+    if catalog is None:
+        catalog = store.get("catalog", [])
+        if not catalog:
+            catalog = ({"id": value} for value in candidates)
+    available = available_track_ids(catalog)
+    return available_members(candidates, available - excluded)

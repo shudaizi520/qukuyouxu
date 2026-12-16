@@ -1,22 +1,12 @@
 """Read-only adapter for public QQ Music playlists and charts."""
 from __future__ import annotations
 
-import hashlib
 import html
-import json
 import math
 import re
 
 from .clients import SourceError, parse_qq_tracks
-from .external_sources import ExternalSourceError, make_track
-
-
-def _revision(tracks):
-    payload = [
-        (row["source_track_id"], row["title"], row["artists"], row["album"], row["duration_ms"])
-        for row in tracks
-    ]
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+from .external_sources import ExternalSourceError, make_track, playlist_revision
 
 
 def _retryable_qq_message(message):
@@ -130,6 +120,6 @@ class QQPublicPlaylistSource:
             "external_id": external_id,
             "url": url,
             "title": html.unescape(str(result.get("title") or "QQ歌单")).strip(),
-            "revision": _revision(tracks),
+            "revision": playlist_revision(tracks),
             "tracks": tracks,
         }

@@ -232,20 +232,6 @@ def _read_verified(plex, playlist_id: str, target: ManagedPlaylistTarget):
         raise PlexError("Plex 托管歌单写入后回读不一致")
 
 
-def _owned_candidates(plex, target: ManagedPlaylistTarget) -> list[Mapping[str, object]]:
-    if hasattr(plex, "owned_playlists"):
-        candidates = list(plex.owned_playlists(target.marker))
-    else:
-        candidates = [
-            row for row in plex.playlists()
-            if target.marker in str(row.get("summary") or "").splitlines()
-        ]
-    candidates = [row for row in candidates if _is_target_candidate(row, target)]
-    if len(candidates) > 1:
-        raise ReconcileConflict("发现多个带有相同管理标记的 Plex 歌单")
-    return candidates
-
-
 def _discover_or_create(plex, target: ManagedPlaylistTarget, adopt_existing: bool):
     if hasattr(plex, "owned_playlists"):
         candidates = list(plex.owned_playlists(target.marker))

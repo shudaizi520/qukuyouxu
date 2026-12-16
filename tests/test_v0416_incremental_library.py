@@ -501,10 +501,12 @@ class IncrementalLibraryV0416Tests(unittest.TestCase):
                 },
             )
 
+            track["music_analysis_version"] = 1
             result = engine._enrich_singles(new_only=True, auto_connect=True)
 
             self.assertEqual("completed", result["status"])
             self.assertEqual(0, result["new_count"])
+            self.assertEqual(1, store.get("sonic_status")["analyzed"])
             self.assertEqual(1, result["cached"])
             self.assertEqual([], clients, "没有新增歌曲时不应访问 QQ，连探测请求也不需要")
 

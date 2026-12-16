@@ -116,6 +116,28 @@ class SmartMixLifecycleV047Tests(unittest.TestCase):
         self.assertIn("recent_additions", managed)
         self.assertEqual("applied", self.store.get("snapshots")[-1]["status"])
 
+    def test_new_song_in_plex_is_not_dropped_by_yesterdays_catalog(self):
+        from helper.smart_mix_web import preview_smart_mix, publish_smart_mix
+
+        self.store.set("catalog", self.plex.rows[1:])
+        plan = preview_smart_mix(self.engine, "recent_additions", {"size": 10}, now=NOW)
+        expected = {row["id"] for row in plan["items"]}
+        self.assertIn("1", expected)
+        result = publish_smart_mix(self.engine, plan["id"], now=NOW + 1)
+        actual = self.plex.playlist_state(result["playlist_id"])["items"]
+        self.assertEqual(expected, {row["id"] for row in actual})
+        self.assertEqual(len(expected), result["written"])
+
+    def test_new_song_disappearing_after_preview_blocks_the_entire_write(self):
+        from helper.engine import SafetyError
+        from helper.smart_mix_web import preview_smart_mix, publish_smart_mix
+
+        plan = preview_smart_mix(self.engine, "recent_additions", {"size": 10}, now=NOW)
+        self.plex.rows.pop(0)
+        with self.assertRaises(SafetyError):
+            publish_smart_mix(self.engine, plan["id"], now=NOW + 1)
+        self.assertEqual(0, self.plex.created)
+
     def test_next_smart_publish_restores_app_removed_song_despite_legacy_exclusion(self):
         from helper.playlist_hub import edit_playlist_track
         from helper.smart_mix_web import preview_smart_mix, publish_smart_mix

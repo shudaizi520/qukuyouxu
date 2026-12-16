@@ -9,6 +9,7 @@ import re
 import unicodedata
 
 from .audience import is_childrens_track
+from .behavior import nonnegative_number as _number
 from .daily_learning import completion_credit
 from .history_learning import HISTORY_KIND, MATCH_SECONDS, PLAYBACK_KINDS
 from .playback_learning import LISTEN_WEIGHTS
@@ -23,14 +24,6 @@ TITLES = {
     "recent_additions": "最近新增",
     "custom": "自定义精选",
 }
-
-
-def _number(value, default=0.0):
-    try:
-        number = float(value)
-        return number if math.isfinite(number) and number >= 0 else default
-    except (TypeError, ValueError, OverflowError):
-        return default
 
 
 def _integer(value, name, low, high, default):

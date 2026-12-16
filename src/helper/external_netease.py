@@ -1,24 +1,15 @@
 """Read-only adapter for public NetEase Cloud Music playlists."""
 from __future__ import annotations
 
-import hashlib
 import html
 import json
 from urllib.parse import quote
 
-from .external_sources import ExternalSourceError, make_track
+from .external_sources import ExternalSourceError, make_track, playlist_revision
 
 
 HOSTS = {"music.163.com"}
 BATCH_SIZE = 500
-
-
-def _revision(tracks):
-    payload = [
-        (row["source_track_id"], row["title"], row["artists"], row["album"], row["duration_ms"])
-        for row in tracks
-    ]
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
 
 
 def _integer(value, name, *, minimum=0, maximum=10_000):
@@ -119,6 +110,6 @@ class NetEasePublicPlaylistSource:
             "external_id": external_id,
             "url": canonical,
             "title": html.unescape(str(playlist.get("name") or "网易云歌单")).strip(),
-            "revision": _revision(tracks),
+            "revision": playlist_revision(tracks),
             "tracks": tracks,
         }

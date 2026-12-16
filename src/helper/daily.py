@@ -3,13 +3,14 @@ from datetime import datetime, timezone, timedelta
 import time
 import uuid
 from .metadata import prepare_catalog
-from .recommend import recommend, DEFAULT_DAILY, DAILY_POLICY, song_key
+from .recommend import DEFAULT_DAILY, DAILY_POLICY, song_key
 from .behavior import behavior_profile
 from .behavior_store import BehaviorRepository
 from .clients import PlexError, PlexNotFound
+from .plex_sonic import sonic_snapshot
 from .plex_webhook import load_behavior_snapshot
 from .playlist_sync import has_exact_members, supersede_unresolved_snapshots, sync_owned_items
-from .playlist_ownership import legacy_pch_marker, replace_marker
+from .playlist_ownership import legacy_pch_marker
 from .audience import childrens_evidence_digest, filter_childrens_context
 DAILY_CID = 'daily'
 CST = timezone(timedelta(hours=8))
@@ -132,11 +133,11 @@ class DailyMixin:
         from .engine import track_fingerprint
         plan = self.store.get('plan') or {}
         features = {}
+        if not plan.get('groups') or plan.get('invalidated_reason') or plan.get('signature') != self.signature():
+            return features
         active = {s['id'] for s in self.store.get('sources') if s.get('enabled', True)}
         fresh = {t['id']: track_fingerprint(t) for t in tracks}
         cache = self.store.get('cache')
-        if plan.get('signature') != self.signature() or plan.get('invalidated_reason'):
-            return features
         for g in plan.get('groups', []):
             if g['id'] not in active:
                 continue
@@ -160,16 +161,17 @@ class DailyMixin:
             return self._preview_daily(time.time() if now is None else now, origin='manual', force_full=force_full)
 
     def _preview_daily(self, now, origin='manual', force_full=False):
-        from .engine import SafetyError, fingerprint, track_fingerprint, safe_error
+        from .engine import SafetyError, mix_fingerprints, safe_error
         cfg = self.store.get('settings')
         daily = {**DEFAULT_DAILY, **self.store.get('daily_settings', {})}
         if not cfg.get('plex_url') or not cfg.get('plex_token') or (not cfg.get('section')):
             raise SafetyError('先连接Plex并选择音乐资料库')
-        self.progress('每日推荐：读取本地曲库及当前账户的评分、播放记录（不分析音频）')
+        self.progress('每日推荐：读取本地曲库、评分、播放记录和可用的 Plex 音频分析结果')
         p = self.plex_factory(cfg)
         identity = p.identity()
         validate_daily_target(self, identity)
         raw = p.tracks(cfg['section'])
+        self.store.set('sonic_status', sonic_snapshot(p, identity['machine'], cfg['section'], raw))
         if not raw:
             raise SafetyError('Plex未返回曲目，不覆盖已有每日推荐')
         effective, audit = prepare_catalog(raw, self.store.get('metadata_overrides', {}))
@@ -272,7 +274,14 @@ class DailyMixin:
         result['stats']['childrens_excluded_count'] = len(audience['excluded_ids'])
         if not result['items']:
             blocked.append('没有符合限制的可用候选，保留现有每日歌单')
-        plan = {**result, 'id': uuid.uuid4().hex, 'created_at': now, 'date': day_at(now), 'signature': self.daily_signature(), 'machine': identity['machine'], 'scope': self.daily_scope(), 'before': before, 'blocked': blocked, 'applied': False, 'origin': origin, 'track_fingerprints': {t['id']: track_fingerprint(t) for t in raw}, 'audience_evidence_digest': childrens_evidence_digest(effective), 'metadata_review_count': sum((t['_metadata_blocked'] for t in effective))}
+        plan = {
+            **result, 'id': uuid.uuid4().hex, 'created_at': now, 'date': day_at(now),
+            'signature': self.daily_signature(), 'machine': identity['machine'], 'scope': self.daily_scope(),
+            'before': before, 'blocked': blocked, 'applied': False, 'origin': origin,
+            'track_fingerprints': mix_fingerprints(raw, set(selected_ids)),
+            'audience_evidence_digest': childrens_evidence_digest(effective),
+            'metadata_review_count': sum(t['_metadata_blocked'] for t in effective),
+        }
         save_rotating_plan(self, {'catalog': raw, 'metadata_audit': audit, 'daily_plan': plan})
         self.store.log(f"每日推荐预览：{len(plan['items'])}首；偏好依据{plan['stats']['positive_seed_count']}首；尚未写入")
         return plan
@@ -282,7 +291,7 @@ class DailyMixin:
             return self._publish_daily(plan_id, time.time() if now is None else now)
 
     def _publish_daily(self, plan_id, now):
-        from .engine import SafetyError, fingerprint, track_fingerprint, state_ids, safe_error
+        from .engine import SafetyError, fingerprint, verified_mix_ids, state_ids, safe_error
         plan = self.store.get('daily_plan') or {}
         cfg = self.store.get('settings')
         if plan.get('id') != plan_id or plan.get('signature') != self.daily_signature():
@@ -301,20 +310,13 @@ class DailyMixin:
         if p.identity()['machine'] != plan['machine'] or plan['scope'] != self.daily_scope():
             raise SafetyError('Plex身份已变化')
         fresh_rows = p.tracks(cfg['section'])
-        fresh = {t['id']: track_fingerprint(t) for t in fresh_rows}
         fresh_effective, _ = prepare_catalog(fresh_rows, self.store.get('metadata_overrides', {}))
         attach = getattr(self, 'single_attach', None)
         if callable(attach):
             fresh_effective = attach(fresh_effective, plan['machine'])
         if childrens_evidence_digest(fresh_effective) != plan.get('audience_evidence_digest'):
             raise SafetyError('儿童音乐识别证据在预览后变化，请重新生成每日推荐')
-        ids = [x['id'] for x in plan['items']]
-        planned_ids = list(ids)
-        from .playlist_edits import apply_manual_edits
-        ids = apply_manual_edits(self.store, 'daily', 'daily', ids)
-        if (not ids or any(k not in fresh for k in ids)
-                or any((fresh.get(k) != plan['track_fingerprints'].get(k) for k in planned_ids))):
-            raise SafetyError('候选歌曲在预览后变化/不可用，未写入；请重新预览')
+        ids = verified_mix_ids(plan, fresh_rows)
         before = plan['before']
         managed = self.store.get('daily_managed')
         if before:
@@ -358,10 +360,6 @@ class DailyMixin:
             history = self.store.get('daily_history', [])
             history.append({'date': plan['date'], 'created_at': now, 'ids': ids, 'song_keys': [x.get('song_key') for x in plan['items'] if x.get('song_key')], 'plan_id': plan_id})
             plan.update(applied=True, result={'written': len(ids), 'playlist_id': after['id'], 'date': plan['date']})
-            if ids != planned_ids:
-                by_id = {str(row.get('id')): row for row in self.store.get('catalog', []) or []}
-                original = {str(row.get('id')): row for row in plan.get('items', []) or []}
-                plan['items'] = [dict(original.get(track_id) or by_id.get(track_id) or {'id': track_id}) for track_id in ids]
             published = published_daily_view(plan, after, now)
             self.store.set_many({'daily_managed': record, 'daily_history': history[-90:], 'daily_plan': plan, 'daily_published_view': published, 'daily_auto_suspension': None, 'daily_auto_opt_out': False})
             self.store.log('每日推荐已发布：' + str(len(ids)) + '首；歌单ID保留用于后续更新')
@@ -382,7 +380,8 @@ class DailyMixin:
             return self._repair_daily(snapshot_id, time.time() if now is None else now)
 
     def _repair_daily(self, snapshot_id, now):
-        from .engine import SafetyError, fingerprint, state_ids, track_fingerprint
+        from .engine import SafetyError, fingerprint, state_ids
+        from .playlist_edits import available_track_ids
         rows = self.store.get('snapshots')
         snap = next((r for r in rows if r.get('id') == snapshot_id), None)
         if not snap or snap.get('kind') != 'daily' or snap.get('status') not in ('uncertain', 'prepared'):
@@ -405,7 +404,7 @@ class DailyMixin:
         allowed = set(state_ids(before)) | set(desired)
         if any((k not in allowed for k in state_ids(current))):
             raise SafetyError('每日推荐出现不属于上次更新的新曲目，可能有手工修改，拒绝自动修复')
-        fresh = {t['id']: track_fingerprint(t) for t in p.tracks(cfg['section']) if t.get('available', True)}
+        fresh = available_track_ids(p.tracks(cfg['section']))
         if any((k not in fresh for k in desired)):
             raise SafetyError('上次推荐中的歌曲已从资料库移除或不可用，请重新生成')
         after = sync_owned_items(p, current, desired)

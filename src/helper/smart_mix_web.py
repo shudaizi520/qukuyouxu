@@ -12,7 +12,7 @@ from .behavior import profile_behavior_subject
 from .behavior_store import BehaviorRepository
 from .clients import PlexError, PlexNotFound
 from .connection_scope import stable_library_identity
-from .engine import SafetyError, digest, fingerprint, safe_error, state_ids, track_fingerprint
+from .engine import SafetyError, digest, fingerprint, mix_fingerprints, safe_error, state_ids, verified_mix_ids
 from .history_learning import same_scope
 from .metadata import prepare_catalog
 from .playlist_sync import (has_exact_members, supersede_unresolved_snapshots,
@@ -307,7 +307,7 @@ def preview_smart_mix(engine, kind, options=None, now=None):
         if not selected["items"]:
             blocked.append(NO_ELIGIBLE_TRACKS_REASON)
 
-        ids = [str(row["id"]) for row in selected["items"]]
+        ids = {str(row["id"]) for row in selected["items"]}
         plan = {
             **selected,
             "policy": _policy(kind),
@@ -321,7 +321,7 @@ def preview_smart_mix(engine, kind, options=None, now=None):
             "single_revision": int(engine.store.get("single_revision", 0) or 0),
             "metadata_overrides_digest": digest(engine.store.get("metadata_overrides", {}) or {}),
             "audience_evidence_digest": childrens_evidence_digest(tracks),
-            "track_fingerprints": {str(row["id"]): track_fingerprint(row) for row in raw_tracks if str(row.get("id")) in ids},
+            "track_fingerprints": mix_fingerprints(raw_tracks, ids),
         }
         if rotation:
             plan["rotation"] = rotation
@@ -358,12 +358,7 @@ def publish_smart_mix(engine, plan_id, now=None):
         plex = engine.plex_factory(cfg)
         if plex.identity()["machine"] != plan.get("machine") or plan.get("scope") != engine.daily_scope():
             raise SafetyError("Plex 身份或资料库已变化，停止写入")
-        ids = [str(row["id"]) for row in plan.get("items", [])]
-        planned_ids = list(ids)
-        from .playlist_edits import apply_manual_edits
-        ids = apply_manual_edits(engine.store, "smart", plan["kind"], ids)
         fresh_rows = plex.tracks(cfg["section"])
-        fresh = {str(row["id"]): track_fingerprint(row) for row in fresh_rows}
         fresh_effective, _metadata_audit = prepare_catalog(
             fresh_rows, engine.store.get("metadata_overrides", {}) or {},
         )
@@ -372,9 +367,7 @@ def publish_smart_mix(engine, plan_id, now=None):
             fresh_effective = attach(fresh_effective, plan["machine"])
         if childrens_evidence_digest(fresh_effective) != plan.get("audience_evidence_digest"):
             raise SafetyError("儿童音乐识别证据在预览后变化，请重新生成智能歌单")
-        if (not ids or any(tid not in fresh for tid in ids)
-                or any(fresh.get(tid) != plan.get("track_fingerprints", {}).get(tid) for tid in planned_ids)):
-            raise SafetyError("候选歌曲在预览后变化，请重新生成")
+        ids = verified_mix_ids(plan, fresh_rows)
 
         kind = plan["kind"]
         cid = "smart:" + kind

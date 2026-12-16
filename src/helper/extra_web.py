@@ -347,7 +347,7 @@ def attach_routes(app, store, engine, body, ensure_idle):
             store.set('daily_settings', cfg)
             if cfg != old:
                 store.set('daily_plan', None)
-        return {'message': '每日推荐设置已保存；不立即改歌单。不使用 Sonic Analysis。'}
+        return {'message': '每日推荐设置已保存。下次生成时会优先使用 Plex 已有的音频相似结果。'}
 
     @app.post('/api/daily/schedule')
     async def daily_schedule(req: Request):

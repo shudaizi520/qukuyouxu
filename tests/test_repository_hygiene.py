@@ -79,6 +79,8 @@ class RepositoryHygieneTests(unittest.TestCase):
 
         self.assertIn("music-cache*.json", ignore)
         self.assertIn("*.before-cache-import-*.bak", ignore)
+        self.assertIn("/output/", ignore.splitlines())
+        self.assertIn("output", (root / ".dockerignore").read_text(encoding="utf-8").splitlines())
 
 
 if __name__ == "__main__":

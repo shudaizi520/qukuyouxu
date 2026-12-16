@@ -267,6 +267,17 @@ class DailyFixedPlaylistTests(unittest.TestCase):
         attach.assert_called_once()
         self.assertEqual("machine-a", attach.call_args.args[1])
 
+    def test_daily_publish_uses_verified_plex_rows_even_if_cached_catalog_is_incomplete(self):
+        plex = _DailyPlex(existing=False)
+        store, engine = self.make_engine(plex)
+        with patch("helper.daily.recommend_rotating", side_effect=_recommendation):
+            plan = engine.preview_daily(now=1_800_000_000)
+        self.assertEqual({"1", "2"}, set(plan["track_fingerprints"]))
+        store.set("catalog", plex.tracks("11")[1:])
+        result = engine.publish_daily(plan["id"], now=1_800_000_010)
+        self.assertEqual(2, result["written"])
+        self.assertEqual(["1", "2"], store.get("daily_history")[-1]["ids"])
+
     def test_publish_rejects_preview_when_verified_single_evidence_changes(self):
         from helper.engine import SafetyError
 

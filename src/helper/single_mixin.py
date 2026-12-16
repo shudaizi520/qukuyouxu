@@ -1,7 +1,6 @@
 """Resumable, bounded QQ single metadata enrichment. No Plex mutation here."""
 from collections import Counter
 from copy import deepcopy
-import json
 import re
 import threading
 import time
@@ -9,6 +8,7 @@ from .single import (SINGLE_POLICY,MID,SingleSourceError,SingleCandidateError,Si
                      select_detail,normalized_fields,match_fingerprint,recording_title_key)
 from .single_client import SingleQQClient
 from .metadata import prepare_catalog
+from .plex_sonic import sonic_snapshot
 from .match import artist_key
 
 DETAIL_TTL=30*86400
@@ -216,6 +216,7 @@ class SingleMixin:
         cfg=self.store.get('settings');self.progress('读取本地单曲清单（不要求完整专辑）')
         if not all(cfg.get(k) for k in ('plex_url','plex_token','section')):raise SafetyError('先保存有效的 Plex 连接和音乐资料库')
         p=self.plex_factory(cfg);machine=p.identity()['machine'];tracks=p.tracks(cfg['section'])
+        self.store.set('sonic_status', sonic_snapshot(p, machine, cfg['section'], tracks))
         if not tracks:raise SafetyError('Plex曲库为空，停止补全；不清空已保存记录')
         effective,audit=prepare_catalog(tracks,self.store.get('metadata_overrides',{}));scope=self._single_scope(machine)
         prefix='single_result:'+scope+':';saved=self.store.get_prefix(prefix)
@@ -336,16 +337,3 @@ class SingleMixin:
                 raise SafetyError('先在NAS完成连接检测并取得至少一首已核对的单曲资料，再开启增量补全')
         cfg['enabled']=bool(enabled);self.store.set('single_settings',cfg);self.store.set('single_last_run',time.time())
         return {'message':'已开启每日增量补全（只更新助手缓存；歌单仍需基础分类确认/维护）' if enabled else '单曲资料增量补全已暂停'}
-
-    def single_due(self,now=None):
-        now=now or time.time();cfg={**DEFAULT_SINGLE,**(self.store.get('single_settings') or {})}
-        hold=self.store.get('single_cooldown') or {}
-        return bool(cfg['enabled'] and now>=hold.get('until',0) and now-self.store.get('single_last_run',0)>=86400)
-
-    def single_auto(self):
-        with self.exclusive():
-            if not (self.store.get('single_settings') or {}).get('enabled'):return {'status':'disabled'}
-            if not self._single_connection_valid():
-                check=self._check_single_connection()
-                if not check['ok']:return check
-            return self._enrich_singles()

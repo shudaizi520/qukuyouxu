@@ -253,10 +253,21 @@ class PlaylistHubRowsTests(unittest.TestCase):
                          other.catalog_tracks(["10"]))
         self.assertEqual({}, self.store.catalog_tracks([]))
 
-    def test_every_automatic_playlist_writer_applies_manual_track_choices(self):
-        for name in ("daily.py", "smart_mix_web.py", "engine.py", "external_service.py", "base_mixin.py"):
-            source = (ROOT / "src/helper" / name).read_text(encoding="utf-8")
-            self.assertIn("apply_manual_edits", source, name)
+    def test_only_private_lists_apply_manual_choices_to_live_tracks(self):
+        from helper.playlist_edits import apply_manual_edits
+
+        kinds = ("daily", "smart", "category", "external")
+        self.store.set("catalog", [{"id": "1"}])
+        self.store.set("playlist_manual_edits", {
+            kind + ":mix": {"include": ["3", "4"], "exclude": ["1"]} for kind in kinds
+        })
+        tracks = [{"id": "1"}, {"id": "2"}, {"id": "3"}, {"id": "4", "available": False}]
+        for kind in kinds:
+            with self.subTest(kind=kind):
+                expected = ["2", "3"] if kind == "external" else ["1", "2"]
+                self.assertEqual(expected, apply_manual_edits(
+                    self.store, kind, "mix", ["1", "2"], catalog=tracks))
+                self.assertEqual([], apply_manual_edits(self.store, kind, "mix", ["1"], catalog=[]))
 
 
 class _PlaylistPlex:

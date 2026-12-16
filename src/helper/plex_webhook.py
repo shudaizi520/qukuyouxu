@@ -6,12 +6,11 @@ from email.parser import BytesParser
 import hashlib
 import hmac
 import json
-import math
 import secrets
 import time
 from starlette.responses import JSONResponse
 
-from .behavior import MAX_EVENT_AGE, MAX_EVENTS, recent_behavior_events
+from .behavior import nonnegative_number as _number, recent_behavior_events
 from .behavior_store import BehaviorRepository
 from .playback_learning import COMPLETION_RATIO, LISTEN_WEIGHTS, advance_playback
 from .preference_model import mark_discovery, materialize_track_state
@@ -30,14 +29,6 @@ MAX_BEHAVIOR_SESSIONS = 256
 SUPPORTED_EVENTS = frozenset({
     "media.play", "media.pause", "media.resume", "media.stop", "media.scrobble", "media.rate"
 })
-
-
-def _number(value, default=None):
-    try:
-        number = float(value)
-        return number if math.isfinite(number) and number >= 0 else default
-    except (TypeError, ValueError, OverflowError):
-        return default
 
 
 def active_session_count(sessions, now=None):
@@ -138,7 +129,7 @@ def parse_webhook_payload(payload: dict):
     if event == "media.scrobble":
         signal.update(value=LISTEN_WEIGHTS["effective_listen"], kind="effective_listen")
     elif event == "media.rate":
-        rating = _number(metadata.get("userRating"), _number(payload.get("rating")))
+        rating = _number(metadata.get("userRating"), _number(payload.get("rating"), None))
         if rating is not None and rating >= 8:
             signal.update(value=1.0, kind="high_rating")
         elif rating is not None and 0 < rating <= 4:

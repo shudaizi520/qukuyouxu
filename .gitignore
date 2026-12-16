@@ -10,6 +10,7 @@ htmlcov/
 *.sqlite3
 *.sqlite3-*
 data/
+/output/
 backups/
 *.log
 release/

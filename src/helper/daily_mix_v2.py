@@ -10,8 +10,10 @@ from collections import Counter, defaultdict, deque
 import inspect
 import math
 
+from .behavior import nonnegative_number as _number
 from .behavior_store import BehaviorRepository
 from .daily_learning import calibrated_preferences, mark_weak_history
+from .plex_similarity import read_plex_similar
 from .preference_model import DISCOVERY_BUCKETS
 from .recommend import daily_favorite_ids, daily_favorite_limit
 from .daily_mix_v035 import (
@@ -22,12 +24,10 @@ from .daily_mix_v035 import (
     _jitter,
     _metadata_similarity,
     _normal,
-    _number,
     _recent_seed_ids,
     _song_key,
     _valid,
     read_plex_history_cached,
-    read_plex_similar,
     resolve_profile_playback_account,
 )
 
@@ -866,18 +866,15 @@ def recommend_rotating_v2(engine, base_recommend, *args, **kwargs):
     recent = _recent_seed_ids(values["tracks"], [e for e in events if e.get("kind") != "effective_listen"],
                               now, 180, 20)
     scope = engine.daily_scope()
-    if injected_similarities is None:
-        for seed_id in recent:
-            key = scope + ":" + seed_id
-            saved = cache.get(key) or {}
-            if 0 <= now - _number(saved.get("fetched_at")) < 7 * DAY and isinstance(saved.get("ids"), list):
-                similarities[seed_id] = [str(value) for value in saved["ids"] if str(value).isdigit()]
-            elif plex is not None:
-                ids = read_plex_similar(plex, seed_id, 30)
-                similarities[seed_id] = ids
-                cache[key] = {"fetched_at": now, "ids": ids}
-    sonic_seeds = {key for key in recent if similarities.get(key)}
-    sonic_found = bool(sonic_seeds)
+    sonic_seeds = set()
+    failures = 0
+    if injected_similarities is None and recent:
+        matches = read_plex_similar(plex, recent, values["tracks"], cache, scope, now)
+        similarities = {key: row["ids"] for key, row in matches.items()}
+        sonic_seeds = {key for key, row in matches.items() if row.get("source") == "nearest" and row["ids"]}
+        if plex is not None:
+            failures = len(recent) - len(matches)
+    plex_matches = sum(bool(similarities.get(key)) for key in recent)
     missing = [tid for tid in recent if not similarities.get(tid)]
     if missing and injected_similarities is None:
         similarities.update(_metadata_neighbors(values["tracks"], values["features"], missing))
@@ -897,8 +894,11 @@ def recommend_rotating_v2(engine, base_recommend, *args, **kwargs):
         "plex_history_mode": plex_mode,
         "plex_history_account_scoped": scoped,
         "plex_history_cache_mode": history_cache_mode,
-        "plex_similar_seed_count": len(sonic_seeds),
-        "similarity_source": "Plex 相似歌曲" if sonic_found else "曲库关系",
+        "recent_seed_count": len(recent),
+        "plex_similar_seed_count": plex_matches,
+        "sonic_seed_count": len(sonic_seeds),
+        "similarity_error_count": failures,
+        "similarity_source": "Plex 相似歌曲" if plex_matches else "曲库关系",
         "legacy_preference_candidate_count": len(set(legacy_ids)),
         "rotation_overlap": sum(row["id"] in previous_ids for row in result["items"]),
         "rotation_previous": len(previous_ids),
