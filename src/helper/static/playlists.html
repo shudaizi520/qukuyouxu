@@ -2,7 +2,7 @@
 <html class="playlist-shell" lang="zh-CN">
 <head>
  <meta charset="utf-8">
- <meta name="app-version" content="3.10.0">
+ <meta name="app-version" content="3.10.1">
  <meta name="viewport" content="width=device-width,initial-scale=1">
  <title>曲库有序 · 我的歌单</title>
  <script src="/static/appearance.js?v=app"></script><link rel="stylesheet" href="/static/product.css?v=app"><link rel="stylesheet" href="/static/product-refinements.css?v=app"><link rel="stylesheet" href="/static/playlist-now-playing.css?v=app"><link rel="stylesheet" href="/static/theme-tokens.css?v=app"><link rel="stylesheet" href="/static/theme-background.css?v=app"><link rel="stylesheet" href="/static/ui-components.css?v=app"><link rel="stylesheet" href="/static/design-system.css?v=app">
@@ -23,10 +23,10 @@
   <symbol id="icon-expand-up" viewBox="0 0 24 24"><path d="m7 15 5-5 5 5M7 10l5-5 5 5"/></symbol>
  </defs>
 </svg>
-<div id="bootScreen" class="auth-boot"><div class="boot-mark">♫</div><strong>曲库有序</strong><span>正在进入你的音乐库…</span></div>
+<div id="bootScreen" class="auth-boot"><img class="boot-mark" src="/static/qukuyouxu.svg?v=app" alt=""><strong>曲库有序</strong><span>正在进入你的音乐库…</span></div>
 <section id="authShell" class="auth-shell" hidden>
  <div class="auth-card">
-  <div class="auth-brand"><span class="brand-mark">♫</span><div><strong>曲库有序</strong><small>本地 Plex 音乐助手</small></div></div>
+  <div class="auth-brand"><img class="brand-mark" src="/static/qukuyouxu.svg?v=app" alt=""><div><strong>曲库有序</strong><small>本地 Plex 音乐助手</small></div></div>
   <div id="loginPanel"><h1>登录</h1><form id="loginForm" class="auth-form"><label>用户名<input id="loginUser" autocomplete="username" value="admin" required></label><label>密码<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">登录</button></form></div>
   <div id="setupPanel" hidden><h1>创建管理员账户</h1><form id="setupForm" class="auth-form"><label>用户名<input id="setupUser" autocomplete="username" value="admin" required></label><label>新密码<input id="setupPassword" type="password" autocomplete="new-password" minlength="8" required></label><label>确认密码<input id="setupConfirm" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">建立账户并进入</button></form></div>
   <p id="authMessage" class="auth-message" hidden></p>
@@ -35,7 +35,7 @@
 <div id="workspace" hidden>
  <header class="topbar">
   <button id="playlistSidebarToggle" class="playlist-sidebar-toggle" type="button" aria-label="打开歌单导航" aria-controls="playlistSidebar" aria-expanded="false">☰</button>
-  <button class="brand" id="workspaceHome" type="button"><span class="brand-mark">♫</span><span>曲库有序</span></button>
+  <button class="brand" id="workspaceHome" type="button" aria-label="曲库有序"><img class="brand-mark" src="/static/qukuyouxu.svg?v=app" alt=""><span>曲库有序</span></button>
   <form id="librarySearchForm" class="playlist-global-search" role="search"><span class="playlist-search-icon" aria-hidden="true"></span><input id="librarySearchInput" type="search" placeholder="搜索音乐" autocomplete="off"><button type="submit">搜索</button></form>
   <nav><button type="button" data-workspace-url="/status">运行状态</button><button id="openSettings" type="button">设置</button></nav><button class="logout" data-auth-logout hidden>退出</button>
  </header>

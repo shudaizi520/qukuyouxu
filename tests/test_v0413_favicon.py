@@ -1,33 +1,37 @@
 import pathlib
+import re
 import sys
 import unittest
+from urllib.parse import unquote_to_bytes
+from xml.etree import ElementTree
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from helper.page_version import render_versioned_html
+from helper.page_version import render_versioned_html, static_asset_version
 
 
 class FaviconV0413Tests(unittest.TestCase):
-    def test_every_served_page_gets_one_inline_music_favicon(self):
+    def test_all_pages_share_the_same_icon_at_startup_login_and_in_navigation(self):
         static = ROOT / "src" / "helper" / "static"
-        for name in (
-            "daily.html",
-            "home.html",
-            "status.html",
-            "mixes.html",
-            "settings.html",
-        ):
-            with self.subTest(page=name):
-                rendered = render_versioned_html(
-                    (static / name).read_text(encoding="utf-8"), "0.4.13"
-                )
+        icon = (static / "qukuyouxu.svg").read_bytes()
+        root = ElementTree.fromstring(icon)
+        self.assertTrue(root.get("viewBox"))
+        self.assertFalse(root.findall(".//{*}text"))
+        version = static_asset_version(static, "qukuyouxu.svg", "test")
+        for page in static.glob("*.html"):
+            with self.subTest(page=page.name):
+                rendered = render_versioned_html(page.read_text(encoding="utf-8"), "test", static_root=static)
                 self.assertEqual(1, rendered.count('rel="icon"'))
                 self.assertIn('type="image/svg+xml"', rendered)
-                self.assertIn("data:image/svg+xml", rendered)
-                self.assertIn("%230f817e", rendered)
-                self.assertIn("%E2%99%AB", rendered)
+                data = re.search(r'href="data:image/svg\+xml,([^"]+)"', rendered)
+                self.assertEqual(icon, unquote_to_bytes(data[1]))
+                marks = re.findall(r'<img\b[^>]*class="(?:boot|brand)-mark"[^>]*>', rendered)
+                self.assertEqual(3, len(marks))
+                for mark in marks:
+                    self.assertIn(f'src="/static/qukuyouxu.svg?v={version}"', mark)
+                    self.assertIn('alt=""', mark)
 
     def test_rendering_an_existing_favicon_does_not_duplicate_it(self):
         source = (

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>曲库有序</title>
+  <defs>
+    <linearGradient id="jade" x2="1" y2="1">
+      <stop stop-color="#89f9d4"/>
+      <stop offset=".54" stop-color="#16f0b8"/>
+      <stop offset="1" stop-color="#00d89e"/>
+    </linearGradient>
+    <linearGradient id="vinyl" gradientUnits="userSpaceOnUse" x1="45" y1="87" x2="107" y2="41">
+      <stop stop-color="#091226"/>
+      <stop offset=".3" stop-color="#0c172d"/>
+      <stop offset=".5" stop-color="#234461"/>
+      <stop offset=".7" stop-color="#0e1b32"/>
+      <stop offset="1" stop-color="#091328"/>
+    </linearGradient>
+    <linearGradient id="groove">
+      <stop stop-color="#198a93"/>
+      <stop offset=".37" stop-color="#32b3aa"/>
+      <stop offset="1" stop-color="#15636b"/>
+    </linearGradient>
+    <linearGradient id="label" x2="1" y2="1">
+      <stop stop-color="#ff9e12"/>
+      <stop offset="1" stop-color="#ff7200"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#jade)"/>
+  <path fill="url(#vinyl)" d="M49 35.86a39 39 0 1 1 0 56.28
+    C45 88.3 43 88 39 88H24a4.5 4.5 0 0 1 0-9h14a5 5 0 0 0 0-10H15
+    a5 5 0 0 1 0-10h23a5 5 0 0 0 0-10H24a4.5 4.5 0 0 1 0-9h15
+    C43 40 45 39.7 49 35.86Z"/>
+  <path d="M77 36a28 28 0 0 1 25 18M77 92a28 28 0 0 0 25-18"
+        fill="none" stroke="url(#groove)" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="76" cy="64" r="15" fill="url(#label)"/>
+  <circle cx="76" cy="64" r="3.4" fill="#091328"/>
+</svg>

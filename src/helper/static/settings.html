@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
  <meta charset="utf-8">
- <meta name="app-version" content="3.10.0">
+ <meta name="app-version" content="3.10.1">
  <meta name="viewport" content="width=device-width,initial-scale=1">
  <title>曲库有序 · 设置</title>
  <script src="/static/appearance.js?v=app"></script><link rel="stylesheet" href="/static/product.css?v=app"><link rel="stylesheet" href="/static/product-refinements.css?v=app"><link rel="stylesheet" href="/static/theme-tokens.css?v=app"><link rel="stylesheet" href="/static/theme-background.css?v=app"><link rel="stylesheet" href="/static/ui-components.css?v=app"><link rel="stylesheet" href="/static/design-system.css?v=app"><link rel="stylesheet" href="/static/settings-page.css?v=app"><link rel="stylesheet" href="/static/management-shell.css?v=app">
@@ -12,10 +12,10 @@
  <script defer src="/static/settings.js?v=app"></script>
 </head>
 <body data-view="settings" data-management-page="settings" data-auth-state="checking">
-<div id="bootScreen" class="auth-boot"><div class="boot-mark">♫</div><strong>曲库有序</strong><span>正在进入你的音乐库…</span></div>
+<div id="bootScreen" class="auth-boot"><img class="boot-mark" src="/static/qukuyouxu.svg?v=app" alt=""><strong>曲库有序</strong><span>正在进入你的音乐库…</span></div>
 <section id="authShell" class="auth-shell" hidden>
  <div class="auth-card">
-  <div class="auth-brand"><span class="brand-mark">♫</span><div><strong>曲库有序</strong><small>本地 Plex 音乐助手</small></div></div>
+  <div class="auth-brand"><img class="brand-mark" src="/static/qukuyouxu.svg?v=app" alt=""><div><strong>曲库有序</strong><small>本地 Plex 音乐助手</small></div></div>
   <div id="loginPanel"><span class="eyebrow">WELCOME BACK</span><h1>登录</h1><form id="loginForm" class="auth-form"><label>用户名<input id="loginUser" autocomplete="username" value="admin" required></label><label>密码<input id="loginPassword" type="password" autocomplete="current-password" required></label><button class="primary" type="submit">登录</button></form></div>
   <div id="setupPanel" hidden><span class="eyebrow">FIRST SETUP</span><h1>创建管理员账户</h1><form id="setupForm" class="auth-form"><label>用户名<input id="setupUser" autocomplete="username" value="admin" required></label><label>新密码<input id="setupPassword" type="password" autocomplete="new-password" minlength="8" required></label><label>确认密码<input id="setupConfirm" type="password" autocomplete="new-password" minlength="8" required></label><button class="primary" type="submit">建立账户并进入</button></form></div>
   <p id="authMessage" class="auth-message" hidden></p>
@@ -24,7 +24,7 @@
 
 <div id="workspace" hidden>
  <header class="topbar">
-  <a class="brand" href="/" target="_top"><span class="brand-mark">♫</span><span>曲库有序</span></a>
+  <a class="brand" href="/" target="_top"><img class="brand-mark" src="/static/qukuyouxu.svg?v=app" alt=""><span>曲库有序</span></a>
   <nav><a href="/" target="_top">我的歌单</a><a href="/status" target="_top">运行状态</a><a class="active" href="/settings" target="_top">设置</a></nav>
   <button class="logout" data-auth-logout hidden>退出</button>
  </header>
@@ -87,7 +87,7 @@
      </div>
      <div class="settings-layout-row settings-about-row">
       <div class="settings-layout-label"><h3>曲库有序</h3></div>
-      <div class="settings-layout-content settings-about"><small id="version">v3.10.0</small><div class="settings-account-actions"><button class="secondary" type="button" data-auth-logout>退出登录</button></div></div>
+      <div class="settings-layout-content settings-about"><small id="version">v3.10.1</small><div class="settings-account-actions"><button class="secondary" type="button" data-auth-logout>退出登录</button></div></div>
      </div>
     </section>
    </section>

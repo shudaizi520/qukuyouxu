@@ -18,7 +18,7 @@ STATIC_ASSETS = frozenset({
     "settings-page.css", "daily-page.css", "mixes-page.css", "external-page.css",
     "ui-components.css", "design-system.css", "management-shell.css",
     "theme-background.css", "playlist-visualizer.js", "management-shell.js",
-    "turntable-chassis.png", "turntable-tonearm.png",
+    "qukuyouxu.svg", "turntable-chassis.png", "turntable-tonearm.png",
 })
 
 
@@ -78,5 +78,6 @@ def attach_web_surface(app, static_root: Path, version: str) -> None:
             ".css": "text/css",
             ".js": "text/javascript",
             ".png": "image/png",
+            ".svg": "image/svg+xml",
         }[Path(name).suffix]
         return FileResponse(static_root / name, media_type=media_type)

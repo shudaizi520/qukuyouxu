@@ -3,15 +3,13 @@ import hashlib
 import hmac
 import re
 from pathlib import Path
+from urllib.parse import quote_from_bytes
 
 
+_ICON = Path(__file__).parent / "static" / "qukuyouxu.svg"
 FAVICON = (
     '<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,'
-    "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E"
-    "%3Crect width='64' height='64' rx='15' fill='%230f817e'/%3E"
-    "%3Ctext x='32' y='45' text-anchor='middle' font-family='Arial,sans-serif' "
-    "font-size='40' font-weight='700' fill='white'%3E%E2%99%AB%3C/text%3E"
-    "%3C/svg%3E\">"
+    + quote_from_bytes(_ICON.read_bytes()) + '">'
 )
 
 

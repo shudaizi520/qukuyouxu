@@ -26,7 +26,7 @@ h1{font-weight:600}h2,h3,h4{font-weight:500}
 .topbar{background:var(--app-main);color:var(--app-text);border-bottom:0;box-shadow:none}
 .brand{color:var(--app-text)}
 .brand small,.muted,small{color:var(--app-muted)}
-.brand-mark,.primary,.step-number{background:var(--app-accent);border-color:var(--app-accent);color:var(--app-on-accent)}
+.primary,.step-number{background:var(--app-accent);border-color:var(--app-accent);color:var(--app-on-accent)}
 .card,.panel,.auth-card,.settings-section,.settings-dialog,.pch-dialog,.playlist-search-dialog,.page-disclosure,.custom-mix{
  background:var(--app-main);color:var(--app-text);border-color:transparent;box-shadow:none;
 }

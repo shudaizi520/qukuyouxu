@@ -7,6 +7,19 @@ from fastapi import FastAPI
 
 
 class WebSurfaceTests(unittest.TestCase):
+    def test_brand_svg_is_public_before_login(self):
+        from helper.web_surface import attach_web_surface
+        from tests.test_v130_external_api import request
+
+        static = Path(__file__).resolve().parents[1] / "src/helper/static"
+        app = FastAPI()
+        attach_web_surface(app, static, "test")
+        status, headers, body = request(app, "/static/qukuyouxu.svg")
+        self.assertEqual(200, status)
+        self.assertEqual(b"image/svg+xml", headers[b"content-type"])
+        self.assertEqual((static / "qukuyouxu.svg").read_bytes(), body)
+        self.assertEqual(404, request(app, "/static/unknown.svg")[0])
+
     def test_every_local_javascript_import_is_available_over_the_public_route(self):
         from helper.web_surface import STATIC_ASSETS, attach_web_surface
         from tests.test_v130_external_api import request
